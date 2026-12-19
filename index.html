@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 36;
+const APP_VERSION_NUMBER = 37;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -806,20 +806,115 @@ const COUNTDOWN_CHORD_TOTAL_PEAK_GAIN       = 0.6;
    note, so that it stands out as the lead voice; together with the chords
    it stays within full scale. */
 const COUNTDOWN_MELODY_ENABLED              = true;
+/* ---- Instrument voices ------------------------------------------------- */
+/* A plain oscillator has no character: its pitch is rigid and it starts
+   and stops like an organ pipe. An "instrument voice" is a recipe for a
+   note with some character. None of these is a recording or a faithful
+   imitation; each only borrows the main traits of the instrument it is
+   named after.
+
+     harmonicAmplitudes   strength of the fundamental and of each overtone
+                          above it, in order (first entry = fundamental,
+                          second = twice its frequency, and so on). This
+                          is what gives the note its color.
+     attackSeconds        time the note takes to reach full loudness; a
+                          longer attack is a softer start
+     releaseSeconds       length of the fade at the end of the note
+     decayTimeConstantSeconds
+                          for a plucked note: how quickly it dies away
+                          after the attack (it falls to about 37 % in this
+                          time). null for a blown note, which holds its
+                          loudness until released.
+     vibrato              null, or a slow wavering of the pitch:
+       rateHz             waverings per second
+       depthCents         how far the pitch moves each way, in hundredths
+                          of a semitone
+       delaySeconds       the note starts steady and the vibrato begins
+                          this long after it
+       rampSeconds        time the vibrato takes to grow to full depth
+     brightness           null, or a filter that removes high overtones,
+                          opening at startCutoffHz and closing to
+                          endCutoffHz over sweepSeconds. A plucked string
+                          is bright at the pluck and mellows at once. */
+const INSTRUMENT_VOICE_ENGLISH_HORN     = "englishHorn";
+const INSTRUMENT_VOICE_CLASSICAL_GUITAR = "classicalGuitar";
+const INSTRUMENT_VOICES = {
+  /* A double reed: nasal and dark. Its overtones are nearly as strong as
+     its fundamental, it speaks gently, and a held note gains a slight
+     vibrato after a moment. */
+  [INSTRUMENT_VOICE_ENGLISH_HORN]: {
+    harmonicAmplitudes: [1.00, 0.80, 0.55, 0.30, 0.20, 0.10, 0.06, 0.03],
+    attackSeconds: 0.06,
+    releaseSeconds: 0.10,
+    decayTimeConstantSeconds: null,
+    vibrato: { rateHz: 5.0, depthCents: 7, delaySeconds: 0.12, rampSeconds: 0.15 },
+    brightness: null
+  },
+  /* A plucked nylon string: an immediate start, a bright pluck that
+     mellows within a fraction of a second, and a steady dying away. */
+  [INSTRUMENT_VOICE_CLASSICAL_GUITAR]: {
+    harmonicAmplitudes: [1.00, 0.50, 0.30, 0.18, 0.11, 0.07, 0.04, 0.03],
+    attackSeconds: 0.004,
+    releaseSeconds: 0.08,
+    decayTimeConstantSeconds: 0.45,
+    vibrato: null,
+    brightness: { startCutoffHz: 4500, endCutoffHz: 1100, sweepSeconds: 0.35 }
+  }
+};
+
 /* How the melody notes sound. Each progression that has a melody may have
    its own style here; a progression without an entry uses the default.
-     waveform        oscillator shape ("sine" is the softest, with no
-                     overtones; "triangle" is a little brighter)
-     peakGain        loudness of a melody note, 0 to 1
-     releaseSeconds  length of the fade at the end of each note */
+     instrumentVoice  a key of INSTRUMENT_VOICES, or null for a plain
+                      oscillator
+     waveform         shape of the plain oscillator, used only when
+                      instrumentVoice is null ("sine" is the softest, with
+                      no overtones; "triangle" is a little brighter)
+     peakGain         loudness of a melody note, 0 to 1
+     releaseSeconds   length of the fade at the end of each note, used
+                      only when instrumentVoice is null */
 const DEFAULT_COUNTDOWN_MELODY_STYLE =
-  { waveform: "triangle", peakGain: 0.4, releaseSeconds: 0.10 };
+  { instrumentVoice: null, waveform: "triangle", peakGain: 0.4, releaseSeconds: 0.10 };
 const COUNTDOWN_MELODY_STYLES = {
-  /* Soft and well under the chords, so the tune is felt more than heard. */
-  [COUNTDOWN_PROGRESSION_NOCTURNE]: { waveform: "sine", peakGain: 0.16, releaseSeconds: 0.12 }
+  /* An English horn line, kept well under the chords. (Before the
+     instrument voices existed this was a plain sine at peakGain 0.16;
+     setting instrumentVoice to null brings that back. The horn is set a
+     little lower because its overtones make it sound louder.) */
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: {
+    instrumentVoice: INSTRUMENT_VOICE_ENGLISH_HORN,
+    waveform: "sine", peakGain: 0.13, releaseSeconds: 0.12
+  }
 };
 const ACTIVE_COUNTDOWN_MELODY_STYLE =
   COUNTDOWN_MELODY_STYLES[ACTIVE_COUNTDOWN_PROGRESSION_KEY] || DEFAULT_COUNTDOWN_MELODY_STYLE;
+
+/* How the chords sound. As with the melody, a progression may have its
+   own style; one without an entry uses the default, which is the plain
+   sustained chord described by the COUNTDOWN_CHORD_ constants above.
+     instrumentVoice    a key of INSTRUMENT_VOICES, or null for the plain
+                        oscillator chord
+     totalPeakGain      loudness of the whole chord, shared equally among
+                        its notes
+     strumStaggerSeconds
+                        each note of the chord starts this long after the
+                        one below it, lowest first, as when a thumb is
+                        drawn across the strings; 0 sounds them together */
+const DEFAULT_COUNTDOWN_CHORD_STYLE = {
+  instrumentVoice: null,
+  totalPeakGain: COUNTDOWN_CHORD_TOTAL_PEAK_GAIN,
+  strumStaggerSeconds: 0
+};
+const COUNTDOWN_CHORD_STYLES = {
+  /* A strummed classical guitar under the horn. A plucked chord dies away
+     instead of holding, so it is set louder than the plain chord was. To
+     return to the plain sustained chord, remove this entry. */
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: {
+    instrumentVoice: INSTRUMENT_VOICE_CLASSICAL_GUITAR,
+    totalPeakGain: 0.85,
+    strumStaggerSeconds: 0.014
+  }
+};
+const ACTIVE_COUNTDOWN_CHORD_STYLE =
+  COUNTDOWN_CHORD_STYLES[ACTIVE_COUNTDOWN_PROGRESSION_KEY] || DEFAULT_COUNTDOWN_CHORD_STYLE;
 /* The triple click sounds this long before the end of a long rest. */
 const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
 /* Musical set: the clapper sounds this many seconds before the end of a
@@ -2274,24 +2369,172 @@ function scheduleChord(startTime, frequenciesHz, durationSeconds, waveform,
   }
 }
 
+/* The wave shapes of the instrument voices, built once each from their
+   harmonicAmplitudes the first time they are needed (they can only be
+   built once the AudioContext exists). Keyed by instrument voice. */
+const instrumentVoiceWaves = {};
+
+/**
+ * The wave shape (PeriodicWave) of an instrument voice.
+ */
+function getInstrumentVoiceWave(instrumentVoiceKey) {
+  if (!instrumentVoiceWaves[instrumentVoiceKey]) {
+    const harmonicAmplitudes = INSTRUMENT_VOICES[instrumentVoiceKey].harmonicAmplitudes;
+    /* createPeriodicWave takes two lists of numbers, one per harmonic,
+       with an unused first entry (harmonic number 0, a constant offset).
+       Putting every amplitude in the "sine" list and zeros in the
+       "cosine" list starts all the harmonics in step. */
+    const UNUSED_OFFSET_ENTRY_COUNT = 1;
+    const tableLength = harmonicAmplitudes.length + UNUSED_OFFSET_ENTRY_COUNT;
+    const cosineTerms = new Float32Array(tableLength);
+    const sineTerms = new Float32Array(tableLength);
+    harmonicAmplitudes.forEach(function (amplitude, harmonicIndex) {
+      sineTerms[harmonicIndex + UNUSED_OFFSET_ENTRY_COUNT] = amplitude;
+    });
+    instrumentVoiceWaves[instrumentVoiceKey] =
+      audioContext.createPeriodicWave(cosineTerms, sineTerms);
+  }
+  return instrumentVoiceWaves[instrumentVoiceKey];
+}
+
+/**
+ * Remember a sound source until it has finished, so that
+ * cancelScheduledSounds can silence it on Pause or Stop.
+ */
+function trackScheduledSoundSource(soundSource) {
+  scheduledSoundSources.push(soundSource);
+  soundSource.onended = function () {
+    scheduledSoundSources = scheduledSoundSources.filter(function (trackedSource) {
+      return trackedSource !== soundSource;
+    });
+  };
+}
+
+/**
+ * Schedule one note in an instrument voice (see INSTRUMENT_VOICES).
+ *   startTime          AudioContext time at which the note begins
+ *   frequencyHz        its pitch
+ *   durationSeconds    its length, including the fade at its end
+ *   instrumentVoiceKey a key of INSTRUMENT_VOICES
+ *   peakGain           its loudness at the top of the attack, 0 to 1
+ *
+ * The signal runs:  oscillator -> [brightness filter] -> loudness shape
+ * -> end fade -> loudspeaker.  The loudness shape is the attack and, for
+ * a plucked voice, the dying away; the end fade closes the note off at
+ * its end whatever the shape is doing at that moment.
+ */
+function scheduleInstrumentNote(startTime, frequencyHz, durationSeconds,
+                                instrumentVoiceKey, peakGain) {
+  const instrumentVoice = INSTRUMENT_VOICES[instrumentVoiceKey];
+  const endTime = startTime + durationSeconds;
+  const HALF = 0.5;
+  /* A very short note gets a shortened attack and fade, so both still fit. */
+  const attackSeconds = Math.min(instrumentVoice.attackSeconds, durationSeconds * HALF);
+  const releaseSeconds = Math.min(instrumentVoice.releaseSeconds, durationSeconds - attackSeconds);
+
+  const oscillator = audioContext.createOscillator();
+  oscillator.setPeriodicWave(getInstrumentVoiceWave(instrumentVoiceKey));
+  oscillator.frequency.setValueAtTime(frequencyHz, startTime);
+
+  /* Loudness shape: rise to the peak, then hold (blown) or die away
+     (plucked). */
+  const shapeGainNode = audioContext.createGain();
+  shapeGainNode.gain.setValueAtTime(SILENT_GAIN, startTime);
+  shapeGainNode.gain.linearRampToValueAtTime(peakGain, startTime + attackSeconds);
+  if (instrumentVoice.decayTimeConstantSeconds !== null) {
+    shapeGainNode.gain.setTargetAtTime(SILENT_GAIN, startTime + attackSeconds,
+                                       instrumentVoice.decayTimeConstantSeconds);
+  }
+
+  /* End fade: fully open until the release begins, then down to silence. */
+  const FULLY_OPEN_GAIN = 1;
+  const endFadeGainNode = audioContext.createGain();
+  endFadeGainNode.gain.setValueAtTime(FULLY_OPEN_GAIN, startTime);
+  endFadeGainNode.gain.setValueAtTime(FULLY_OPEN_GAIN, endTime - releaseSeconds);
+  endFadeGainNode.gain.linearRampToValueAtTime(SILENT_GAIN, endTime);
+
+  /* Brightness: an optional filter between the oscillator and the shape. */
+  let shapeInputNode = oscillator;
+  if (instrumentVoice.brightness !== null) {
+    const brightnessFilter = audioContext.createBiquadFilter();
+    brightnessFilter.type = "lowpass";
+    brightnessFilter.frequency.setValueAtTime(
+      instrumentVoice.brightness.startCutoffHz, startTime);
+    brightnessFilter.frequency.exponentialRampToValueAtTime(
+      instrumentVoice.brightness.endCutoffHz,
+      startTime + instrumentVoice.brightness.sweepSeconds);
+    oscillator.connect(brightnessFilter);
+    shapeInputNode = brightnessFilter;
+  }
+  shapeInputNode.connect(shapeGainNode);
+  shapeGainNode.connect(endFadeGainNode);
+  endFadeGainNode.connect(audioContext.destination);
+
+  /* Vibrato: a second, slow oscillator nudges the pitch of the first up
+     and down. Its strength is zero at first and grows after the delay,
+     so a short note is not reached by it at all. */
+  if (instrumentVoice.vibrato !== null) {
+    const NO_VIBRATO_DEPTH_CENTS = 0;
+    const vibratoStartTime = startTime + instrumentVoice.vibrato.delaySeconds;
+    if (vibratoStartTime < endTime) {
+      const vibratoOscillator = audioContext.createOscillator();
+      vibratoOscillator.type = "sine";
+      vibratoOscillator.frequency.setValueAtTime(instrumentVoice.vibrato.rateHz, startTime);
+      const vibratoDepthNode = audioContext.createGain();
+      vibratoDepthNode.gain.setValueAtTime(NO_VIBRATO_DEPTH_CENTS, startTime);
+      vibratoDepthNode.gain.setValueAtTime(NO_VIBRATO_DEPTH_CENTS, vibratoStartTime);
+      vibratoDepthNode.gain.linearRampToValueAtTime(
+        instrumentVoice.vibrato.depthCents,
+        vibratoStartTime + instrumentVoice.vibrato.rampSeconds);
+      vibratoOscillator.connect(vibratoDepthNode);
+      /* "detune" is the oscillator's pitch offset in cents. */
+      vibratoDepthNode.connect(oscillator.detune);
+      vibratoOscillator.start(startTime);
+      vibratoOscillator.stop(endTime);
+      trackScheduledSoundSource(vibratoOscillator);
+    }
+  }
+
+  oscillator.start(startTime);
+  oscillator.stop(endTime);
+  trackScheduledSoundSource(oscillator);
+}
+
 /**
  * Schedule one chord of the end-of-interval countdown progression,
  * together with the melody notes that belong to it, if any.
  * countdownChord is one entry of a countdown progression.
  */
 function scheduleCountdownChord(startTime, countdownChord) {
-  const peakGainPerNote =
-    COUNTDOWN_CHORD_TOTAL_PEAK_GAIN / countdownChord.frequenciesHz.length;
-  scheduleChord(startTime, countdownChord.frequenciesHz, COUNTDOWN_CHORD_DURATION_SECONDS,
-                COUNTDOWN_CHORD_WAVEFORM, peakGainPerNote,
-                COUNTDOWN_CHORD_RELEASE_SECONDS);
+  const chordStyle = ACTIVE_COUNTDOWN_CHORD_STYLE;
+  const peakGainPerNote = chordStyle.totalPeakGain / countdownChord.frequenciesHz.length;
+  if (chordStyle.instrumentVoice === null) {
+    scheduleChord(startTime, countdownChord.frequenciesHz, COUNTDOWN_CHORD_DURATION_SECONDS,
+                  COUNTDOWN_CHORD_WAVEFORM, peakGainPerNote,
+                  COUNTDOWN_CHORD_RELEASE_SECONDS);
+  } else {
+    /* Strummed: the notes are listed lowest first, and each starts a
+       moment after the one below it. All of them end together. */
+    countdownChord.frequenciesHz.forEach(function (frequencyHz, noteIndex) {
+      const strumDelaySeconds = noteIndex * chordStyle.strumStaggerSeconds;
+      scheduleInstrumentNote(startTime + strumDelaySeconds, frequencyHz,
+                             COUNTDOWN_CHORD_DURATION_SECONDS - strumDelaySeconds,
+                             chordStyle.instrumentVoice, peakGainPerNote);
+    });
+  }
 
   if (COUNTDOWN_MELODY_ENABLED && countdownChord.melody) {
+    const melodyStyle = ACTIVE_COUNTDOWN_MELODY_STYLE;
     for (const melodyNote of countdownChord.melody) {
-      scheduleBeep(startTime + melodyNote.offsetSeconds, melodyNote.frequencyHz,
-                   melodyNote.durationSeconds, ACTIVE_COUNTDOWN_MELODY_STYLE.waveform,
-                   ACTIVE_COUNTDOWN_MELODY_STYLE.peakGain,
-                   ACTIVE_COUNTDOWN_MELODY_STYLE.releaseSeconds);
+      const noteStartTime = startTime + melodyNote.offsetSeconds;
+      if (melodyStyle.instrumentVoice === null) {
+        scheduleBeep(noteStartTime, melodyNote.frequencyHz, melodyNote.durationSeconds,
+                     melodyStyle.waveform, melodyStyle.peakGain, melodyStyle.releaseSeconds);
+      } else {
+        scheduleInstrumentNote(noteStartTime, melodyNote.frequencyHz,
+                               melodyNote.durationSeconds, melodyStyle.instrumentVoice,
+                               melodyStyle.peakGain);
+      }
     }
   }
 }
