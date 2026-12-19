@@ -411,7 +411,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 23;
+const APP_VERSION_NUMBER = 24;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -554,18 +554,20 @@ const COUNTDOWN_PROGRESSIONS = {
 
      The melody is soft and stays inside a minor third, moving only by
      step or not at all: G | G Ab | Bb Ab | Ab Ab | G. The first note is
-     held; each of the next three chords carries the same long-short rhythm (a long note on the
-     beat and a short pickup before the next chord); the last note is
-     held. It hovers on G, leans up through A flat to B flat, hangs on
+     held; each of the next three chords carries the same long-short
+     rhythm (a long note on the beat and a short pickup before the next
+     chord); the last note is held. It hovers on G, leans up through A flat to B flat, hangs on
      A flat (the flat ninth) over the tension chord, and settles back a
      semitone onto G, the fifth of the final chord. */
   [COUNTDOWN_PROGRESSION_NOCTURNE]: [
-    /* Abmaj7(#11):   Ab2 | G3 C4 D4 Eb4     melody: G4, held
-       The raised eleventh (D) lies a semitone under the fifth (E flat),
-       so the tune opens with the same D / E flat clash that its final
-       chord keeps, and D is a tritone above the bass. (The earlier, plain
-       Abmaj7 had no D:  103.83, 196.00, 261.63, 311.13 Hz.) */
-    { leadSeconds: 5, frequenciesHz: [103.83, 196.00, 261.63, 293.66, 311.13],
+    /* Abmaj7(#11):   Ab2 | G3 Ab3 C4 D4 Eb4   melody: G4, held
+       Two semitone clashes. The root is doubled at A flat 3, directly
+       above the major seventh (G3). The raised eleventh (D) lies a
+       semitone under the fifth (E flat), so the tune opens with the same
+       D / E flat clash that its final chord keeps, and D is a tritone
+       above the bass. (The earlier, plain Abmaj7 had neither the A flat 3
+       nor the D:  103.83, 196.00, 261.63, 311.13 Hz.) */
+    { leadSeconds: 5, frequenciesHz: [103.83, 196.00, 207.65, 261.63, 293.66, 311.13],
       melody: [{ offsetSeconds: 0.0, frequencyHz: 392.00, durationSeconds: 0.85 }] },
     /* Fm9:           F2 | Ab3 Eb4 G4        melody: G4, Ab4 */
     { leadSeconds: 4, frequenciesHz: [87.31, 207.65, 311.13, 392.00],
