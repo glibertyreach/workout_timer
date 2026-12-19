@@ -413,7 +413,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 29;
+const APP_VERSION_NUMBER = 30;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -2329,6 +2329,19 @@ let screenWakeLock = null;
    session (running or paused), and the phone may sleep in the setup view. */
 const KEEP_SCREEN_AWAKE_IN_SETUP_VIEW = true;
 
+/* Safari on the iPhone has been seen to refuse the request made while the
+   page loads, and to grant a later one. So the request is repeated until
+   it succeeds, in two ways.
+   First, at each of these events. They are the ones a browser counts as
+   a deliberate act of the user ("user activation"); the start of a touch
+   (pointerdown, touchstart) does not count, only its end does. */
+const WAKE_LOCK_RETRY_EVENT_NAMES = ["click", "touchend", "pointerup", "keydown"];
+/* Second, on a timer, for as long as the lock is wanted but not held:
+   this covers a session driven by voice alone, with no touch at all. The
+   interval must be well under the shortest Auto-Lock time the iPhone
+   offers (30 s), so that several attempts fit in before the phone locks. */
+const WAKE_LOCK_RETRY_INTERVAL_MS = 4000;
+
 /* What the status line at the foot of the setup view says about the lock.
    It is there so that a phone that still goes to sleep can be diagnosed
    by reading the line: either the browser lacks the feature, or it
@@ -2398,6 +2411,16 @@ function acquireScreenWakeLock() {
     setScreenWakeLockStatus(
       WAKE_LOCK_STATUS_REFUSED + reasonText + WAKE_LOCK_STATUS_REFUSED_END);
   });
+}
+
+/**
+ * Ask for the lock again if it is wanted, not held, and the page is in
+ * view (the browser refuses every request made while the page is hidden).
+ */
+function retryScreenWakeLockIfNeeded() {
+  if (isScreenWakeLockWanted() && screenWakeLock === null && !document.hidden) {
+    acquireScreenWakeLock();
+  }
 }
 
 /**
@@ -3202,17 +3225,14 @@ buildSoundThemeChoice(initialSettings[SOUND_THEME_SETTING_KEY]);
 renderControls();
 renderVoiceToggle();
 renderAppStatusLine();
-/* Keep the screen on from the outset, and ask again at every touch: if
-   the browser refused the first request (some browsers want a touch
-   first), or dropped the lock, the next touch restores it. */
-if (isScreenWakeLockWanted()) {
-  acquireScreenWakeLock();
+/* Keep the screen on from the outset. If the browser refuses this first
+   request, or later drops the lock, it is asked again at every deliberate
+   act of the user and on a timer, until it grants one. */
+retryScreenWakeLockIfNeeded();
+for (const retryEventName of WAKE_LOCK_RETRY_EVENT_NAMES) {
+  document.addEventListener(retryEventName, retryScreenWakeLockIfNeeded);
 }
-document.addEventListener("pointerdown", function () {
-  if (isScreenWakeLockWanted()) {
-    acquireScreenWakeLock();
-  }
-});
+window.setInterval(retryScreenWakeLockIfNeeded, WAKE_LOCK_RETRY_INTERVAL_MS);
 applyAudioSessionType(false);
 
 if (getSpeechRecognitionConstructor()) {
