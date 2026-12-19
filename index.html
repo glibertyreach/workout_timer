@@ -1,0 +1,1729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Interval Timer</title>
+
+<!--
+  Nested interval timer for iPhone Safari.
+
+  Timing model (three nested levels):
+    Level 1, interval pair:  a work interval followed by a short rest.
+    Level 2, block:          a fixed number of interval pairs ("rounds").
+    Level 3, session:        several blocks separated by a long rest.
+
+  Rules agreed with the owner:
+    - The last short rest of a block is skipped (a long rest, or the end of
+      the session, follows the last work interval directly).
+    - There is no long rest after the final block.
+    - An adjustable get-ready countdown precedes the first work interval.
+      It is NOT counted in the session total.
+    - Stop (button or voice) resets to the setup view.
+
+  Audio cues:
+    - A tone at the start and a short tone at the end of every interval.
+    - A single click at the halfway point of each work interval.
+    - A double click shortly before the end of every rest (short or long).
+    - A triple click a little earlier before the end of a long rest.
+    - A fanfare when the session finishes.
+
+  The whole app is this one file: no build step, no dependencies.
+-->
+
+<style>
+  /* ------------------------------------------------------------------ */
+  /* Color palette. One background color per phase, so that the phase   */
+  /* can be recognized from across the room without reading any text.   */
+  /* ------------------------------------------------------------------ */
+  :root {
+    --color-background-idle:      #15181d;
+    --color-background-get-ready: #a86a00;
+    --color-background-work:      #0b7a2b;
+    --color-background-rest:      #1450a8;
+    --color-background-long-rest: #6a2a9c;
+    --color-background-finished:  #3a3f47;
+    --color-text:                 #ffffff;
+    --color-text-muted:           #c4c9d1;
+    --color-panel:                rgba(255, 255, 255, 0.10);
+    --color-button-start:         #1faa4b;
+    --color-button-pause:         #e0a100;
+    --color-button-stop:          #d23b3b;
+    --color-notice-background:    rgba(0, 0, 0, 0.35);
+
+    /* Sizes of the touch targets. Large, for sweaty hands at arm's length. */
+    --control-button-height:      5.5rem;
+    --stepper-button-size:        2.7rem;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    /* Stop Safari from zooming on a double tap of a button. */
+    touch-action: manipulation;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    /* 100dvh follows Safari's collapsing toolbars; 100vh is the fallback. */
+    min-height: 100vh;
+    min-height: 100dvh;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+    color: var(--color-text);
+    background: var(--color-background-idle);
+    transition: background-color 0.2s linear;
+    /* Keep content clear of the notch and the home indicator. */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  /* The body carries a data-phase attribute that selects the background. */
+  body[data-phase="getReady"] { background: var(--color-background-get-ready); }
+  body[data-phase="work"]     { background: var(--color-background-work); }
+  body[data-phase="rest"]     { background: var(--color-background-rest); }
+  body[data-phase="longRest"] { background: var(--color-background-long-rest); }
+  body[data-phase="finished"] { background: var(--color-background-finished); }
+
+  main {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    padding: 0.75rem 1rem;
+    overflow-y: auto;
+  }
+
+  /* Only one of the two views (setup, timer) is shown at a time. */
+  [hidden] { display: none !important; }
+
+  /* ----------------------------- Setup view ------------------------- */
+  #setup-view h1 {
+    font-size: 1.25rem;
+    margin: 0 0 0.35rem 0;
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.2rem 0;
+  }
+
+  .setting-row label {
+    flex: 1 1 auto;
+    font-size: 1.05rem;
+  }
+
+  .setting-row .stepper {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .setting-row input {
+    width: 4.5rem;
+    height: var(--stepper-button-size);
+    font-size: 1.4rem;
+    text-align: center;
+    color: var(--color-text);
+    background: var(--color-panel);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 0.5rem;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  .stepper button {
+    width: var(--stepper-button-size);
+    height: var(--stepper-button-size);
+    font-size: 1.8rem;
+    line-height: 1;
+    color: var(--color-text);
+    background: var(--color-panel);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 0.5rem;
+  }
+
+  #session-total-preview {
+    margin: 0.4rem 0;
+    font-size: 1.05rem;
+    color: var(--color-text-muted);
+  }
+
+  #voice-toggle-button {
+    width: 100%;
+    min-height: 3rem;
+    font-size: 1.1rem;
+    color: var(--color-text);
+    background: var(--color-panel);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 0.6rem;
+  }
+
+  /* ----------------------------- Timer view ------------------------- */
+  #timer-view {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  #phase-label {
+    font-size: 12vw;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  /* The countdown is sized from the viewport width so it fills the screen
+     and can be read from about two meters away. */
+  #countdown-display {
+    font-size: 34vw;
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    margin: 0.1em 0;
+  }
+
+  #progress-line {
+    font-size: 7vw;
+    font-weight: 600;
+  }
+
+  #total-remaining-line {
+    font-size: 5.5vw;
+    color: var(--color-text-muted);
+    margin-top: 0.4em;
+  }
+
+  /* While paused, the countdown blinks slowly so the state is obvious. */
+  body[data-paused="true"] #countdown-display {
+    animation: paused-blink 1.2s steps(2, start) infinite;
+  }
+  @keyframes paused-blink { to { opacity: 0.35; } }
+
+  /* ----------------------------- Notices ---------------------------- */
+  .notice {
+    margin: 0.4rem 1rem 0 1rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.95rem;
+    background: var(--color-notice-background);
+    border-radius: 0.5rem;
+  }
+
+  /* ----------------------------- Controls --------------------------- */
+  #control-bar {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 0.6rem;
+    padding: 0.75rem 1rem 1rem 1rem;
+  }
+
+  #control-bar button {
+    flex: 1 1 0;
+    height: var(--control-button-height);
+    font-size: 1.6rem;
+    font-weight: 800;
+    color: #ffffff;
+    border: none;
+    border-radius: 0.9rem;
+  }
+
+  #start-button { background: var(--color-button-start); }
+  #pause-button { background: var(--color-button-pause); }
+  #stop-button  { background: var(--color-button-stop); }
+
+  #control-bar button:disabled { opacity: 0.3; }
+</style>
+</head>
+
+<body data-phase="idle" data-paused="false">
+
+<main>
+  <!-- Setup view: the six user-set values. The rows are generated by the
+       script from the SETTING_FIELDS table, so there is one source of truth. -->
+  <section id="setup-view">
+    <h1>Interval Timer</h1>
+    <div id="setting-rows"></div>
+    <div id="session-total-preview"></div>
+    <button id="voice-toggle-button" type="button">Turn voice control on</button>
+  </section>
+
+  <!-- Timer view: shown while a session is running, paused, or finished. -->
+  <section id="timer-view" hidden>
+    <div id="phase-label"></div>
+    <div id="countdown-display"></div>
+    <div id="progress-line"></div>
+    <div id="total-remaining-line"></div>
+  </section>
+</main>
+
+<!-- Plain-language notices. Each is hidden when it has nothing to say. -->
+<div id="voice-notice" class="notice" role="status"></div>
+<div id="timer-notice" class="notice" role="status" hidden></div>
+
+<!-- Primary controls. Voice control is only a second way to press these. -->
+<div id="control-bar">
+  <button id="start-button" type="button">Start</button>
+  <button id="pause-button" type="button" disabled>Pause</button>
+  <button id="stop-button"  type="button" disabled>Stop</button>
+</div>
+
+<script>
+"use strict";
+
+/* ====================================================================== */
+/* 1. NAMED CONSTANTS                                                     */
+/*    Every arbitrary number in the app lives here, with a name that says */
+/*    what it controls. Nothing below this section uses a bare literal    */
+/*    for a tunable quantity.                                             */
+/* ====================================================================== */
+
+/* ---- Unit conversions ------------------------------------------------ */
+const MILLISECONDS_PER_SECOND = 1000;
+const SECONDS_PER_MINUTE = 60;
+
+/* ---- The user-set values --------------------------------------------- */
+/* Each entry describes one row of the setup view. The defaults reproduce
+   the worked example: 5 rounds of 40 s work / 20 s rest, 2 min long rest,
+   3 blocks, which totals 18 minutes. */
+const SETTING_FIELDS = [
+  { key: "workSeconds",     label: "Work (seconds)",      defaultValue: 40,  minimum: 1, maximum: 3600, stepSize: 5 },
+  { key: "restSeconds",     label: "Rest (seconds)",      defaultValue: 20,  minimum: 0, maximum: 3600, stepSize: 5 },
+  { key: "roundsPerBlock",  label: "Rounds per block",    defaultValue: 5,   minimum: 1, maximum: 99,   stepSize: 1 },
+  { key: "longRestSeconds", label: "Long rest (seconds)", defaultValue: 120, minimum: 0, maximum: 3600, stepSize: 10 },
+  { key: "blockCount",      label: "Blocks",              defaultValue: 3,   minimum: 1, maximum: 99,   stepSize: 1 },
+  { key: "getReadySeconds", label: "Get ready (seconds)", defaultValue: 10,  minimum: 0, maximum: 120,  stepSize: 1 }
+];
+
+/* Key under which the last-used values are remembered in localStorage. */
+const SETTINGS_STORAGE_KEY = "intervalTimer.settings.v1";
+
+/* ---- Phase kinds ------------------------------------------------------ */
+/* These strings are also the values of the body's data-phase attribute,
+   which selects the background color in the style sheet. */
+const PHASE_GET_READY = "getReady";
+const PHASE_WORK      = "work";
+const PHASE_REST      = "rest";
+const PHASE_LONG_REST = "longRest";
+
+/* Text shown in the big phase label for each phase kind. */
+const PHASE_LABEL_TEXT = {
+  [PHASE_GET_READY]: "Get ready",
+  [PHASE_WORK]:      "Work",
+  [PHASE_REST]:      "Rest",
+  [PHASE_LONG_REST]: "Long rest"
+};
+
+/* ---- When the click cues fire ---------------------------------------- */
+/* Fraction of a work interval at which the single click sounds. */
+const WORK_MIDPOINT_FRACTION = 0.5;
+/* The double click sounds this long before the end of any rest. */
+const REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS = 3;
+/* The triple click sounds this long before the end of a long rest. */
+const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
+
+/* ---- Tone shapes ------------------------------------------------------ */
+/* Start tones: work is high, rests are lower, so the ear can tell them
+   apart. End tones are short and are timed to FINISH exactly at the end of
+   the interval, so they do not collide with the next interval's start tone. */
+const WORK_START_TONE_FREQUENCY_HZ      = 880;
+const REST_START_TONE_FREQUENCY_HZ      = 440;
+const LONG_REST_START_TONE_FREQUENCY_HZ = 330;
+const GET_READY_START_TONE_FREQUENCY_HZ = 587;
+const START_TONE_DURATION_SECONDS       = 0.45;
+
+const WORK_END_TONE_FREQUENCY_HZ        = 1175;
+const REST_END_TONE_FREQUENCY_HZ        = 659;
+const END_TONE_DURATION_SECONDS         = 0.10;
+
+/* Clicks: very short, bright bursts. A multi-click is the same click
+   repeated at a fixed spacing. */
+const CLICK_FREQUENCY_HZ                = 1800;
+const CLICK_DURATION_SECONDS            = 0.03;
+const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
+const SINGLE_CLICK_COUNT                = 1;
+const DOUBLE_CLICK_COUNT                = 2;
+const TRIPLE_CLICK_COUNT                = 3;
+
+/* Finish fanfare: three rising notes (C5, E5, G5), the last one held. */
+const FINISH_FANFARE_FREQUENCIES_HZ     = [523, 659, 784];
+const FINISH_FANFARE_NOTE_SPACING_SECONDS = 0.22;
+const FINISH_FANFARE_NOTE_DURATION_SECONDS = 0.20;
+const FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS = 0.80;
+
+/* Oscillator waveforms. Square waves cut through gym noise better. */
+const TONE_WAVEFORM  = "square";
+const CLICK_WAVEFORM = "square";
+
+/* Loudness (0..1) and the fade in/out that prevents audible pops. */
+const TONE_PEAK_GAIN        = 0.9;
+const CLICK_PEAK_GAIN       = 1.0;
+const TONE_ATTACK_SECONDS   = 0.005;
+const TONE_RELEASE_SECONDS  = 0.02;
+/* A gain of exactly zero cannot be the target of an exponential ramp, and
+   a tiny floor is inaudible. */
+const SILENT_GAIN           = 0.0001;
+
+/* ---- Scheduler -------------------------------------------------------- */
+/* How often the main loop runs: it refreshes the display and hands
+   upcoming sounds to the audio clock. */
+const SCHEDULER_TICK_INTERVAL_MS = 50;
+/* Sounds due within this window are scheduled on the Web Audio clock
+   ahead of time, which makes their timing independent of JavaScript timer
+   jitter. It must be comfortably larger than the tick interval. */
+const AUDIO_SCHEDULE_LOOKAHEAD_SECONDS = 0.30;
+/* A sound whose moment has already passed by more than this is skipped
+   rather than played late. */
+const CUE_LATENESS_TOLERANCE_SECONDS = 0.15;
+/* If the main loop was not called for this long, the page was suspended
+   (phone locked, Safari in the background). The timer then pauses cleanly
+   at the last moment it was known to be running, instead of jumping. */
+const SUSPENSION_GAP_THRESHOLD_MS = 1000;
+/* Tolerance used when comparing floating-point times. */
+const TIME_COMPARISON_EPSILON_SECONDS = 0.0005;
+
+/* ---- Voice control ---------------------------------------------------- */
+/* The only three words that are recognized. Everything else is ignored. */
+const VOICE_COMMAND_START = "start";
+const VOICE_COMMAND_PAUSE = "pause";
+const VOICE_COMMAND_STOP  = "stop";
+const VOICE_COMMAND_WORDS = [VOICE_COMMAND_START, VOICE_COMMAND_PAUSE, VOICE_COMMAND_STOP];
+const VOICE_RECOGNITION_LANGUAGE = "en-US";
+/* Safari ends a recognition session after a few seconds of silence. This
+   is the wait before a fresh session is started. */
+const VOICE_RESTART_DELAY_MS = 300;
+/* After a command is accepted, further commands are ignored for this long,
+   so that one spoken word (reported several times as the recognizer
+   refines its guess) acts only once. */
+const VOICE_COMMAND_COOLDOWN_MS = 1500;
+/* Safari sometimes stops delivering recognition events without reporting
+   an end or an error. If no event at all arrives for this long, the
+   recognizer is discarded and a new one is created. */
+const VOICE_WATCHDOG_SILENCE_MS = 30000;
+const VOICE_WATCHDOG_CHECK_INTERVAL_MS = 5000;
+/* If recognition sessions keep ending this quickly, this many times in a
+   row, speech recognition is not really working, and voice control turns
+   itself off instead of restarting forever. */
+const VOICE_SHORT_SESSION_THRESHOLD_MS = 1000;
+const VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS = 5;
+/* How long the "Heard: ..." confirmation stays on screen. */
+const VOICE_HEARD_MESSAGE_DURATION_MS = 2500;
+
+/* ---- Session states --------------------------------------------------- */
+const STATE_IDLE     = "idle";      /* setup view; nothing running        */
+const STATE_RUNNING  = "running";   /* the clock is advancing             */
+const STATE_PAUSED   = "paused";    /* frozen part-way through a session  */
+const STATE_FINISHED = "finished";  /* the whole session has completed    */
+
+/* ---- Names of the sounds --------------------------------------------- */
+const SOUND_GET_READY_START = "getReadyStart";
+const SOUND_WORK_START      = "workStart";
+const SOUND_REST_START      = "restStart";
+const SOUND_LONG_REST_START = "longRestStart";
+const SOUND_WORK_END        = "workEnd";
+const SOUND_REST_END        = "restEnd";
+const SOUND_SINGLE_CLICK    = "singleClick";
+const SOUND_DOUBLE_CLICK    = "doubleClick";
+const SOUND_TRIPLE_CLICK    = "tripleClick";
+const SOUND_SESSION_FINISH  = "sessionFinish";
+
+
+/* ====================================================================== */
+/* 2. PURE TIMING LOGIC                                                   */
+/*    These functions have no side effects and touch neither the page nor */
+/*    the audio system, so they can be checked in isolation.              */
+/* ====================================================================== */
+
+/**
+ * Build the flat list of phases for a whole session.
+ *
+ * Each phase is an object:
+ *   kind                     one of the PHASE_* constants
+ *   startSeconds, endSeconds position on the timeline; the timeline starts
+ *                            at 0 with the get-ready countdown (if any)
+ *   durationSeconds          endSeconds - startSeconds
+ *   roundNumber, blockNumber 1-based position, for the "Round n of N" line
+ *
+ * Rules applied here:
+ *   - a short rest follows every work interval except the last of a block;
+ *   - a long rest follows every block except the last;
+ *   - phases of zero length are left out entirely.
+ */
+function buildSessionSchedule(settings) {
+  const phases = [];
+  let timelineSeconds = 0;
+
+  /* Append one phase and advance the timeline. Zero-length phases are
+     dropped so that they produce neither a display flash nor a sound. */
+  function appendPhase(kind, durationSeconds, roundNumber, blockNumber) {
+    if (durationSeconds <= 0) {
+      return;
+    }
+    phases.push({
+      kind: kind,
+      startSeconds: timelineSeconds,
+      endSeconds: timelineSeconds + durationSeconds,
+      durationSeconds: durationSeconds,
+      roundNumber: roundNumber,
+      blockNumber: blockNumber
+    });
+    timelineSeconds += durationSeconds;
+  }
+
+  /* The get-ready countdown belongs to round 1 of block 1 for display. */
+  appendPhase(PHASE_GET_READY, settings.getReadySeconds, 1, 1);
+
+  for (let blockNumber = 1; blockNumber <= settings.blockCount; blockNumber += 1) {
+    for (let roundNumber = 1; roundNumber <= settings.roundsPerBlock; roundNumber += 1) {
+      appendPhase(PHASE_WORK, settings.workSeconds, roundNumber, blockNumber);
+
+      const isLastRoundOfBlock = (roundNumber === settings.roundsPerBlock);
+      if (!isLastRoundOfBlock) {
+        appendPhase(PHASE_REST, settings.restSeconds, roundNumber, blockNumber);
+      }
+    }
+
+    const isLastBlock = (blockNumber === settings.blockCount);
+    if (!isLastBlock) {
+      /* The long rest is shown under the block that has just finished. */
+      appendPhase(PHASE_LONG_REST, settings.longRestSeconds,
+                  settings.roundsPerBlock, blockNumber);
+    }
+  }
+
+  return phases;
+}
+
+/**
+ * Length of the whole timeline in seconds, including the get-ready phase.
+ */
+function computeTimelineLengthSeconds(schedule) {
+  if (schedule.length === 0) {
+    return 0;
+  }
+  return schedule[schedule.length - 1].endSeconds;
+}
+
+/**
+ * Length of the session proper, in seconds. The get-ready countdown is
+ * excluded, by the owner's decision, so the worked example totals exactly
+ * 18 minutes.
+ */
+function computeSessionLengthSeconds(schedule) {
+  let sessionSeconds = 0;
+  for (const phase of schedule) {
+    if (phase.kind !== PHASE_GET_READY) {
+      sessionSeconds += phase.durationSeconds;
+    }
+  }
+  return sessionSeconds;
+}
+
+/**
+ * Build the list of sound cues for a schedule, sorted by time.
+ * Each cue is { timeSeconds, soundName }, where timeSeconds is the moment
+ * on the timeline at which the sound STARTS.
+ */
+function buildCueList(schedule) {
+  const cues = [];
+
+  /* Add a cue that sounds leadSeconds before the end of a phase, but only
+     if the phase is long enough for that moment to lie strictly inside it
+     (otherwise it would collide with, or precede, the start tone). */
+  function appendCueBeforePhaseEnd(phase, leadSeconds, soundName) {
+    if (phase.durationSeconds > leadSeconds) {
+      cues.push({ timeSeconds: phase.endSeconds - leadSeconds, soundName: soundName });
+    }
+  }
+
+  for (const phase of schedule) {
+    if (phase.kind === PHASE_GET_READY) {
+      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_GET_READY_START });
+      /* The get-ready countdown is treated like a rest: it gets the same
+         "about to end" double click, and the rest-style end tone. */
+      appendCueBeforePhaseEnd(phase, REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS, SOUND_DOUBLE_CLICK);
+      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_REST_END);
+
+    } else if (phase.kind === PHASE_WORK) {
+      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_WORK_START });
+      cues.push({
+        timeSeconds: phase.startSeconds + phase.durationSeconds * WORK_MIDPOINT_FRACTION,
+        soundName: SOUND_SINGLE_CLICK
+      });
+      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_WORK_END);
+
+    } else if (phase.kind === PHASE_REST) {
+      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_REST_START });
+      appendCueBeforePhaseEnd(phase, REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS, SOUND_DOUBLE_CLICK);
+      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_REST_END);
+
+    } else if (phase.kind === PHASE_LONG_REST) {
+      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_LONG_REST_START });
+      appendCueBeforePhaseEnd(phase, LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS, SOUND_TRIPLE_CLICK);
+      appendCueBeforePhaseEnd(phase, REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS, SOUND_DOUBLE_CLICK);
+      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_REST_END);
+    }
+  }
+
+  /* The fanfare starts at the very end of the timeline. */
+  cues.push({
+    timeSeconds: computeTimelineLengthSeconds(schedule),
+    soundName: SOUND_SESSION_FINISH
+  });
+
+  cues.sort(function (firstCue, secondCue) {
+    return firstCue.timeSeconds - secondCue.timeSeconds;
+  });
+  return cues;
+}
+
+/**
+ * Find the phase that contains a given moment on the timeline.
+ * Returns null when the moment is at or past the end of the last phase.
+ */
+function findPhaseAtTime(schedule, elapsedSeconds) {
+  for (const phase of schedule) {
+    if (elapsedSeconds < phase.endSeconds) {
+      return phase;
+    }
+  }
+  return null;
+}
+
+/**
+ * Format a number of seconds for display. Under one minute the bare number
+ * of seconds is shown ("40"); otherwise minutes and seconds ("2:00").
+ * The value is rounded UP, so a countdown shows "1" during its final
+ * second and never shows "0" while time remains.
+ */
+function formatDuration(totalSeconds) {
+  const wholeSeconds = Math.max(0, Math.ceil(totalSeconds - TIME_COMPARISON_EPSILON_SECONDS));
+  if (wholeSeconds < SECONDS_PER_MINUTE) {
+    return String(wholeSeconds);
+  }
+  const minutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
+  const seconds = wholeSeconds % SECONDS_PER_MINUTE;
+  const TWO_DIGIT_WIDTH = 2;
+  return minutes + ":" + String(seconds).padStart(TWO_DIGIT_WIDTH, "0");
+}
+
+/**
+ * Force a raw input value into the legal range of a setting field, as a
+ * whole number. Unreadable input falls back to the field's default.
+ */
+function sanitizeSettingValue(field, rawValue) {
+  const parsedValue = Math.round(Number(rawValue));
+  if (!Number.isFinite(parsedValue)) {
+    return field.defaultValue;
+  }
+  return Math.min(field.maximum, Math.max(field.minimum, parsedValue));
+}
+
+
+/* ====================================================================== */
+/* 3. SETTINGS: the setup view and localStorage                           */
+/* ====================================================================== */
+
+/* References to the page elements used throughout the script. */
+const elements = {
+  body:               document.body,
+  setupView:          document.getElementById("setup-view"),
+  settingRows:        document.getElementById("setting-rows"),
+  sessionTotalPreview: document.getElementById("session-total-preview"),
+  voiceToggleButton:  document.getElementById("voice-toggle-button"),
+  timerView:          document.getElementById("timer-view"),
+  phaseLabel:         document.getElementById("phase-label"),
+  countdownDisplay:   document.getElementById("countdown-display"),
+  progressLine:       document.getElementById("progress-line"),
+  totalRemainingLine: document.getElementById("total-remaining-line"),
+  voiceNotice:        document.getElementById("voice-notice"),
+  timerNotice:        document.getElementById("timer-notice"),
+  startButton:        document.getElementById("start-button"),
+  pauseButton:        document.getElementById("pause-button"),
+  stopButton:         document.getElementById("stop-button")
+};
+
+/* Map from setting key to its <input> element, filled by buildSetupRows. */
+const settingInputs = {};
+
+/**
+ * Load the remembered settings. localStorage can throw (private browsing,
+ * storage disabled, corrupt data), so every access is wrapped; any failure
+ * simply yields the defaults.
+ */
+function loadSettings() {
+  let storedSettings = {};
+  try {
+    const storedText = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (storedText !== null) {
+      storedSettings = JSON.parse(storedText) || {};
+    }
+  } catch (storageError) {
+    storedSettings = {};
+  }
+
+  const settings = {};
+  for (const field of SETTING_FIELDS) {
+    const hasStoredValue = Object.prototype.hasOwnProperty.call(storedSettings, field.key);
+    settings[field.key] = hasStoredValue
+      ? sanitizeSettingValue(field, storedSettings[field.key])
+      : field.defaultValue;
+  }
+  return settings;
+}
+
+/**
+ * Remember the settings for next time. Failure is harmless and is ignored.
+ */
+function saveSettings(settings) {
+  try {
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch (storageError) {
+    /* Nothing to do: the app works without remembered settings. */
+  }
+}
+
+/**
+ * Read the current values out of the setup inputs, sanitized.
+ */
+function readSettingsFromInputs() {
+  const settings = {};
+  for (const field of SETTING_FIELDS) {
+    settings[field.key] = sanitizeSettingValue(field, settingInputs[field.key].value);
+  }
+  return settings;
+}
+
+/**
+ * Refresh the "Session total" line under the setup rows.
+ */
+function updateSessionTotalPreview() {
+  const schedule = buildSessionSchedule(readSettingsFromInputs());
+  elements.sessionTotalPreview.textContent =
+    "Session total: " + formatDuration(computeSessionLengthSeconds(schedule)) +
+    " (excludes get-ready)";
+}
+
+/**
+ * Create one row of the setup view per entry in SETTING_FIELDS: a label,
+ * a minus button, a number input, and a plus button.
+ */
+function buildSetupRows(initialSettings) {
+  for (const field of SETTING_FIELDS) {
+    const row = document.createElement("div");
+    row.className = "setting-row";
+
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    label.htmlFor = "setting-" + field.key;
+
+    const input = document.createElement("input");
+    input.id = "setting-" + field.key;
+    input.type = "number";
+    input.inputMode = "numeric";   /* numeric keypad on the iPhone */
+    input.min = String(field.minimum);
+    input.max = String(field.maximum);
+    input.value = String(initialSettings[field.key]);
+    settingInputs[field.key] = input;
+
+    /* Build a minus or plus button that changes the value by one step. */
+    function createStepButton(buttonText, stepDirection) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = buttonText;
+      button.setAttribute("aria-label", buttonText + " " + field.label);
+      button.addEventListener("click", function () {
+        const currentValue = sanitizeSettingValue(field, input.value);
+        input.value = String(
+          sanitizeSettingValue(field, currentValue + stepDirection * field.stepSize));
+        updateSessionTotalPreview();
+      });
+      return button;
+    }
+
+    /* When the user finishes typing, snap the value into its legal range. */
+    input.addEventListener("change", function () {
+      input.value = String(sanitizeSettingValue(field, input.value));
+      updateSessionTotalPreview();
+    });
+    input.addEventListener("input", updateSessionTotalPreview);
+
+    const STEP_DOWN = -1;
+    const STEP_UP = 1;
+    const stepper = document.createElement("div");
+    stepper.className = "stepper";
+    stepper.appendChild(createStepButton("\u2212", STEP_DOWN));   /* minus sign */
+    stepper.appendChild(input);
+    stepper.appendChild(createStepButton("+", STEP_UP));
+
+    row.appendChild(label);
+    row.appendChild(stepper);
+    elements.settingRows.appendChild(row);
+  }
+  updateSessionTotalPreview();
+}
+
+
+/* ====================================================================== */
+/* 4. AUDIO: sounds generated with Web Audio oscillators                  */
+/* ====================================================================== */
+
+/* The single AudioContext. iPhone Safari only allows it to make sound
+   after it has been created or resumed inside a user gesture, so it is
+   created lazily by unlockAudio(), which the tap handlers call. */
+let audioContext = null;
+
+/* Oscillators that have been scheduled but may not have finished yet.
+   Kept so that Pause and Stop can silence sounds already handed to the
+   audio clock. */
+let scheduledOscillators = [];
+
+/**
+ * Create the AudioContext if needed and ask it to run. Must be called from
+ * inside a tap handler at least once. Safe to call repeatedly.
+ */
+function unlockAudio() {
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) {
+    return;   /* No Web Audio: the timer still works, silently. */
+  }
+  if (audioContext === null) {
+    try {
+      audioContext = new AudioContextConstructor();
+    } catch (audioError) {
+      audioContext = null;
+      return;
+    }
+  }
+  /* The context is "suspended" before the first gesture, and Safari puts
+     it in an "interrupted" state after a phone call or a trip to the
+     background. resume() handles both. */
+  if (audioContext.state !== "running") {
+    audioContext.resume().catch(function () { /* retried on the next tap */ });
+  }
+}
+
+/**
+ * Tell Safari what kind of audio this page plays, where the (newer)
+ * Audio Session API exists. "playback" lets the tones sound even when the
+ * iPhone's silent switch is on. While voice control is listening, the type
+ * is returned to "auto" so Safari can configure microphone capture itself.
+ */
+function applyAudioSessionType(isVoiceControlListening) {
+  try {
+    if (navigator.audioSession) {
+      navigator.audioSession.type = isVoiceControlListening ? "auto" : "playback";
+    }
+  } catch (audioSessionError) {
+    /* The API is optional; ignore any failure. */
+  }
+}
+
+/**
+ * Schedule one beep on the audio clock.
+ *   startTime        AudioContext time at which the beep begins
+ *   frequencyHz      pitch
+ *   durationSeconds  total length, including the fade in and fade out
+ *   waveform         oscillator type
+ *   peakGain         loudness, 0..1
+ */
+function scheduleBeep(startTime, frequencyHz, durationSeconds, waveform, peakGain) {
+  const oscillator = audioContext.createOscillator();
+  const gainNode = audioContext.createGain();
+  const endTime = startTime + durationSeconds;
+
+  oscillator.type = waveform;
+  oscillator.frequency.setValueAtTime(frequencyHz, startTime);
+
+  /* Envelope: quick fade in, hold, quick fade out. The fades are shortened
+     for very short sounds (clicks) so that they still fit. */
+  const HALF = 0.5;
+  const attackSeconds = Math.min(TONE_ATTACK_SECONDS, durationSeconds * HALF);
+  const releaseSeconds = Math.min(TONE_RELEASE_SECONDS, durationSeconds * HALF);
+  gainNode.gain.setValueAtTime(SILENT_GAIN, startTime);
+  gainNode.gain.linearRampToValueAtTime(peakGain, startTime + attackSeconds);
+  gainNode.gain.setValueAtTime(peakGain, endTime - releaseSeconds);
+  gainNode.gain.linearRampToValueAtTime(SILENT_GAIN, endTime);
+
+  oscillator.connect(gainNode);
+  gainNode.connect(audioContext.destination);
+  oscillator.start(startTime);
+  oscillator.stop(endTime);
+
+  /* Track the oscillator until it has finished, for cancelScheduledSounds. */
+  scheduledOscillators.push(oscillator);
+  oscillator.onended = function () {
+    scheduledOscillators = scheduledOscillators.filter(function (trackedOscillator) {
+      return trackedOscillator !== oscillator;
+    });
+  };
+}
+
+/**
+ * Schedule a run of identical clicks, CLICK_REPEAT_SPACING_SECONDS apart.
+ */
+function scheduleClicks(startTime, clickCount) {
+  for (let clickIndex = 0; clickIndex < clickCount; clickIndex += 1) {
+    scheduleBeep(startTime + clickIndex * CLICK_REPEAT_SPACING_SECONDS,
+                 CLICK_FREQUENCY_HZ, CLICK_DURATION_SECONDS,
+                 CLICK_WAVEFORM, CLICK_PEAK_GAIN);
+  }
+}
+
+/**
+ * Schedule a start tone of the given pitch.
+ */
+function scheduleStartTone(startTime, frequencyHz) {
+  scheduleBeep(startTime, frequencyHz, START_TONE_DURATION_SECONDS,
+               TONE_WAVEFORM, TONE_PEAK_GAIN);
+}
+
+/**
+ * Schedule an end tone of the given pitch.
+ */
+function scheduleEndTone(startTime, frequencyHz) {
+  scheduleBeep(startTime, frequencyHz, END_TONE_DURATION_SECONDS,
+               TONE_WAVEFORM, TONE_PEAK_GAIN);
+}
+
+/**
+ * Schedule the three-note finish fanfare.
+ */
+function scheduleFinishFanfare(startTime) {
+  const lastNoteIndex = FINISH_FANFARE_FREQUENCIES_HZ.length - 1;
+  FINISH_FANFARE_FREQUENCIES_HZ.forEach(function (frequencyHz, noteIndex) {
+    const noteDurationSeconds = (noteIndex === lastNoteIndex)
+      ? FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS
+      : FINISH_FANFARE_NOTE_DURATION_SECONDS;
+    scheduleBeep(startTime + noteIndex * FINISH_FANFARE_NOTE_SPACING_SECONDS,
+                 frequencyHz, noteDurationSeconds, TONE_WAVEFORM, TONE_PEAK_GAIN);
+  });
+}
+
+/**
+ * Schedule the named sound to begin at the given AudioContext time.
+ * Does nothing if audio is unavailable.
+ */
+function scheduleSound(soundName, startTime) {
+  if (audioContext === null) {
+    return;
+  }
+  switch (soundName) {
+    case SOUND_GET_READY_START: scheduleStartTone(startTime, GET_READY_START_TONE_FREQUENCY_HZ); break;
+    case SOUND_WORK_START:      scheduleStartTone(startTime, WORK_START_TONE_FREQUENCY_HZ);      break;
+    case SOUND_REST_START:      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ);      break;
+    case SOUND_LONG_REST_START: scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ); break;
+    case SOUND_WORK_END:        scheduleEndTone(startTime, WORK_END_TONE_FREQUENCY_HZ);          break;
+    case SOUND_REST_END:        scheduleEndTone(startTime, REST_END_TONE_FREQUENCY_HZ);          break;
+    case SOUND_SINGLE_CLICK:    scheduleClicks(startTime, SINGLE_CLICK_COUNT);                   break;
+    case SOUND_DOUBLE_CLICK:    scheduleClicks(startTime, DOUBLE_CLICK_COUNT);                   break;
+    case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
+    case SOUND_SESSION_FINISH:  scheduleFinishFanfare(startTime);                                break;
+    default: break;
+  }
+}
+
+/**
+ * Silence every sound that has been scheduled but has not finished.
+ * Used by Pause and Stop.
+ */
+function cancelScheduledSounds() {
+  for (const oscillator of scheduledOscillators) {
+    try {
+      oscillator.onended = null;
+      oscillator.stop();
+      oscillator.disconnect();
+    } catch (stopError) {
+      /* The oscillator had already finished; nothing to silence. */
+    }
+  }
+  scheduledOscillators = [];
+}
+
+
+/* ====================================================================== */
+/* 5. SCREEN WAKE LOCK: keep the display on during a session              */
+/* ====================================================================== */
+
+/* The currently held lock, or null. Safari releases the lock by itself
+   whenever the page is hidden, so it is re-requested on return. */
+let screenWakeLock = null;
+
+/**
+ * Ask the browser to keep the screen on. Failure (API missing, Low Power
+ * Mode, page hidden) is not fatal; the timer runs regardless.
+ */
+function acquireScreenWakeLock() {
+  if (!("wakeLock" in navigator) || screenWakeLock !== null) {
+    return;
+  }
+  navigator.wakeLock.request("screen").then(function (grantedLock) {
+    screenWakeLock = grantedLock;
+    grantedLock.addEventListener("release", function () {
+      /* Forget a lock the browser took away, so it can be re-requested. */
+      if (screenWakeLock === grantedLock) {
+        screenWakeLock = null;
+      }
+    });
+    /* The session may have been stopped while the request was pending. */
+    if (!isSessionActive()) {
+      releaseScreenWakeLock();
+    }
+  }).catch(function () {
+    screenWakeLock = null;
+  });
+}
+
+/**
+ * Let the screen sleep normally again.
+ */
+function releaseScreenWakeLock() {
+  if (screenWakeLock !== null) {
+    const lockToRelease = screenWakeLock;
+    screenWakeLock = null;
+    lockToRelease.release().catch(function () { /* already released */ });
+  }
+}
+
+
+/* ====================================================================== */
+/* 6. THE TIMER ENGINE                                                    */
+/*    Elapsed time is always computed from the monotonic clock            */
+/*    (performance.now()), never by counting ticks, so it cannot drift.   */
+/* ====================================================================== */
+
+const timer = {
+  state: STATE_IDLE,
+
+  /* The phase list and cue list for the session in progress. */
+  schedule: [],
+  cues: [],
+  timelineLengthSeconds: 0,
+  sessionLengthSeconds: 0,
+  getReadyLengthSeconds: 0,
+  roundsPerBlock: 0,
+  blockCount: 0,
+
+  /* Elapsed time bookkeeping. While running:
+       elapsed = elapsedAtAnchorSeconds + (now - anchorPerformanceMs) / 1000
+     The anchor is reset on every start and resume. */
+  elapsedAtAnchorSeconds: 0,
+  anchorPerformanceMs: 0,
+
+  /* Index of the next cue that has not yet been handed to the audio clock. */
+  nextCueIndex: 0,
+
+  /* performance.now() at the previous main-loop call, used to detect that
+     the page was suspended. */
+  previousTickPerformanceMs: 0,
+
+  /* Handle of the setInterval that drives the main loop, or null. */
+  tickIntervalHandle: null
+};
+
+/**
+ * True while a session is in progress (running or paused).
+ */
+function isSessionActive() {
+  return timer.state === STATE_RUNNING || timer.state === STATE_PAUSED;
+}
+
+/**
+ * Seconds elapsed on the timeline at the given performance.now() reading.
+ */
+function computeElapsedSeconds(performanceNowMs) {
+  if (timer.state !== STATE_RUNNING) {
+    return timer.elapsedAtAnchorSeconds;
+  }
+  return timer.elapsedAtAnchorSeconds +
+         (performanceNowMs - timer.anchorPerformanceMs) / MILLISECONDS_PER_SECOND;
+}
+
+/**
+ * Hand every cue that falls within the look-ahead window to the audio
+ * clock. Called from the main loop, and once immediately on start/resume.
+ */
+function scheduleUpcomingCues(elapsedSeconds) {
+  const windowEndSeconds = elapsedSeconds + AUDIO_SCHEDULE_LOOKAHEAD_SECONDS;
+
+  while (timer.nextCueIndex < timer.cues.length &&
+         timer.cues[timer.nextCueIndex].timeSeconds <= windowEndSeconds) {
+    const cue = timer.cues[timer.nextCueIndex];
+    timer.nextCueIndex += 1;
+
+    /* How far in the future (positive) or past (negative) the cue lies. */
+    const secondsUntilCue = cue.timeSeconds - elapsedSeconds;
+    if (secondsUntilCue < -CUE_LATENESS_TOLERANCE_SECONDS) {
+      continue;   /* Too late to be useful; skip rather than play late. */
+    }
+    if (audioContext !== null) {
+      /* Translate "seconds from now" into the audio clock's time base. */
+      scheduleSound(cue.soundName,
+                    audioContext.currentTime + Math.max(0, secondsUntilCue));
+    }
+  }
+}
+
+/**
+ * Point nextCueIndex at the first cue that lies at or after the given
+ * moment. Used on resume, so that cues cancelled by the pause are
+ * scheduled again and cues already past are not replayed.
+ */
+function resetCueIndexForTime(elapsedSeconds) {
+  timer.nextCueIndex = 0;
+  while (timer.nextCueIndex < timer.cues.length &&
+         timer.cues[timer.nextCueIndex].timeSeconds <
+           elapsedSeconds - TIME_COMPARISON_EPSILON_SECONDS) {
+    timer.nextCueIndex += 1;
+  }
+}
+
+/**
+ * The main loop. Runs every SCHEDULER_TICK_INTERVAL_MS while running.
+ */
+function runSchedulerTick() {
+  if (timer.state !== STATE_RUNNING) {
+    return;
+  }
+  const nowMs = performance.now();
+
+  /* Suspension check. If this loop was not called for a long time, the
+     page was frozen (phone locked, Safari in the background). The session
+     is paused at the last moment it was known to be running. */
+  if (nowMs - timer.previousTickPerformanceMs > SUSPENSION_GAP_THRESHOLD_MS) {
+    pauseSession(computeElapsedSeconds(timer.previousTickPerformanceMs));
+    showTimerNotice("Paused: the timer was interrupted while Safari was in the " +
+                    "background or the phone was locked. Press Resume to continue.");
+    return;
+  }
+  timer.previousTickPerformanceMs = nowMs;
+
+  const elapsedSeconds = computeElapsedSeconds(nowMs);
+  scheduleUpcomingCues(elapsedSeconds);
+
+  if (elapsedSeconds >= timer.timelineLengthSeconds) {
+    finishSession();
+    return;
+  }
+  renderTimerDisplay(elapsedSeconds);
+}
+
+/**
+ * Start the repeating main loop (if it is not already running).
+ */
+function startSchedulerLoop() {
+  if (timer.tickIntervalHandle === null) {
+    timer.tickIntervalHandle = window.setInterval(runSchedulerTick, SCHEDULER_TICK_INTERVAL_MS);
+  }
+}
+
+/**
+ * Stop the repeating main loop.
+ */
+function stopSchedulerLoop() {
+  if (timer.tickIntervalHandle !== null) {
+    window.clearInterval(timer.tickIntervalHandle);
+    timer.tickIntervalHandle = null;
+  }
+}
+
+/**
+ * Begin a new session from the values in the setup view.
+ */
+function startSession() {
+  const settings = readSettingsFromInputs();
+  saveSettings(settings);
+
+  timer.schedule = buildSessionSchedule(settings);
+  timer.cues = buildCueList(timer.schedule);
+  timer.timelineLengthSeconds = computeTimelineLengthSeconds(timer.schedule);
+  timer.sessionLengthSeconds = computeSessionLengthSeconds(timer.schedule);
+  timer.getReadyLengthSeconds = timer.timelineLengthSeconds - timer.sessionLengthSeconds;
+  timer.roundsPerBlock = settings.roundsPerBlock;
+  timer.blockCount = settings.blockCount;
+
+  timer.elapsedAtAnchorSeconds = 0;
+  timer.anchorPerformanceMs = performance.now();
+  timer.previousTickPerformanceMs = timer.anchorPerformanceMs;
+  timer.nextCueIndex = 0;
+  timer.state = STATE_RUNNING;
+
+  hideTimerNotice();
+  acquireScreenWakeLock();
+  scheduleUpcomingCues(0);
+  startSchedulerLoop();
+  renderControls();
+  renderTimerDisplay(0);
+}
+
+/**
+ * Freeze the session. The optional argument fixes the elapsed time at
+ * which to freeze; it is supplied when the pause is discovered after the
+ * fact (page suspension). Otherwise the session freezes at "now".
+ */
+function pauseSession(elapsedSecondsAtPause) {
+  if (timer.state !== STATE_RUNNING) {
+    return;
+  }
+  const frozenElapsedSeconds = (elapsedSecondsAtPause === undefined)
+    ? computeElapsedSeconds(performance.now())
+    : elapsedSecondsAtPause;
+
+  timer.state = STATE_PAUSED;
+  timer.elapsedAtAnchorSeconds = Math.min(frozenElapsedSeconds, timer.timelineLengthSeconds);
+  stopSchedulerLoop();
+  cancelScheduledSounds();
+  renderControls();
+  renderTimerDisplay(timer.elapsedAtAnchorSeconds);
+}
+
+/**
+ * Continue a paused session from exactly where it was frozen.
+ */
+function resumeSession() {
+  if (timer.state !== STATE_PAUSED) {
+    return;
+  }
+  timer.anchorPerformanceMs = performance.now();
+  timer.previousTickPerformanceMs = timer.anchorPerformanceMs;
+  resetCueIndexForTime(timer.elapsedAtAnchorSeconds);
+  timer.state = STATE_RUNNING;
+
+  hideTimerNotice();
+  acquireScreenWakeLock();
+  scheduleUpcomingCues(timer.elapsedAtAnchorSeconds);
+  startSchedulerLoop();
+  renderControls();
+  renderTimerDisplay(timer.elapsedAtAnchorSeconds);
+}
+
+/**
+ * Abandon the session and return to the setup view. The settings are kept.
+ */
+function stopSession() {
+  if (timer.state === STATE_IDLE) {
+    return;
+  }
+  timer.state = STATE_IDLE;
+  stopSchedulerLoop();
+  cancelScheduledSounds();
+  releaseScreenWakeLock();
+  hideTimerNotice();
+  renderControls();
+}
+
+/**
+ * Called by the main loop when the timeline has run out. The fanfare has
+ * already been scheduled by the look-ahead, so it is NOT cancelled here.
+ */
+function finishSession() {
+  timer.state = STATE_FINISHED;
+  timer.elapsedAtAnchorSeconds = timer.timelineLengthSeconds;
+  stopSchedulerLoop();
+  releaseScreenWakeLock();
+  renderControls();
+  renderTimerDisplay(timer.timelineLengthSeconds);
+}
+
+
+/* ====================================================================== */
+/* 7. DISPLAY                                                             */
+/* ====================================================================== */
+
+/**
+ * Show a notice about the timer above the control buttons.
+ */
+function showTimerNotice(messageText) {
+  elements.timerNotice.textContent = messageText;
+  elements.timerNotice.hidden = false;
+}
+
+/**
+ * Remove the timer notice.
+ */
+function hideTimerNotice() {
+  elements.timerNotice.hidden = true;
+  elements.timerNotice.textContent = "";
+}
+
+/**
+ * Update the big countdown, the phase label, the round and block line, and
+ * the session time remaining, for a given moment on the timeline.
+ */
+function renderTimerDisplay(elapsedSeconds) {
+  if (timer.state === STATE_FINISHED) {
+    elements.body.dataset.phase = "finished";
+    elements.phaseLabel.textContent = "Done";
+    elements.countdownDisplay.textContent = formatDuration(0);
+    elements.progressLine.textContent = "Session complete";
+    elements.totalRemainingLine.textContent = "";
+    return;
+  }
+
+  const phase = findPhaseAtTime(timer.schedule, elapsedSeconds);
+  if (phase === null) {
+    return;   /* Past the end; finishSession will redraw. */
+  }
+
+  elements.body.dataset.phase = phase.kind;
+  elements.phaseLabel.textContent = PHASE_LABEL_TEXT[phase.kind];
+  elements.countdownDisplay.textContent = formatDuration(phase.endSeconds - elapsedSeconds);
+  elements.progressLine.textContent =
+    "Round " + phase.roundNumber + " of " + timer.roundsPerBlock +
+    "  \u00b7  Block " + phase.blockNumber + " of " + timer.blockCount;
+
+  /* Session time remaining excludes the get-ready countdown: during
+     get-ready it holds at the full session length. */
+  const sessionElapsedSeconds = Math.max(0, elapsedSeconds - timer.getReadyLengthSeconds);
+  elements.totalRemainingLine.textContent =
+    "Session remaining " + formatDuration(timer.sessionLengthSeconds - sessionElapsedSeconds);
+}
+
+/**
+ * Bring the buttons and the visible view into line with the timer state.
+ */
+function renderControls() {
+  const isIdle = (timer.state === STATE_IDLE);
+
+  elements.setupView.hidden = !isIdle;
+  elements.timerView.hidden = isIdle;
+  if (isIdle) {
+    elements.body.dataset.phase = "idle";
+  }
+  elements.body.dataset.paused = String(timer.state === STATE_PAUSED);
+
+  /* Start begins a session from the setup view, or a fresh one after a
+     finished session. During a session it is disabled; Resume is on the
+     Pause button. */
+  elements.startButton.disabled = isSessionActive();
+  elements.pauseButton.disabled = !isSessionActive();
+  elements.pauseButton.textContent = (timer.state === STATE_PAUSED) ? "Resume" : "Pause";
+  elements.stopButton.disabled = isIdle;
+
+  renderVoiceNoticeVisibility();
+}
+
+
+/* ====================================================================== */
+/* 8. COMMANDS: the three actions, shared by buttons and voice            */
+/* ====================================================================== */
+
+/**
+ * "Start": begin a session, or continue a paused one.
+ */
+function performStartCommand() {
+  if (timer.state === STATE_IDLE || timer.state === STATE_FINISHED) {
+    startSession();
+  } else if (timer.state === STATE_PAUSED) {
+    resumeSession();
+  }
+}
+
+/**
+ * "Pause" spoken aloud: pause only. It never resumes, so that a word heard
+ * twice cannot undo itself.
+ */
+function performPauseCommand() {
+  pauseSession();
+}
+
+/**
+ * The Pause button: toggles between Pause and Resume.
+ */
+function performPauseButtonCommand() {
+  if (timer.state === STATE_RUNNING) {
+    pauseSession();
+  } else if (timer.state === STATE_PAUSED) {
+    resumeSession();
+  }
+}
+
+/**
+ * "Stop": reset to the setup view.
+ */
+function performStopCommand() {
+  stopSession();
+}
+
+
+/* ====================================================================== */
+/* 9. VOICE CONTROL                                                       */
+/*    Strictly optional. Any failure turns voice control off, says so in  */
+/*    plain words, and leaves the buttons working.                        */
+/* ====================================================================== */
+
+const voice = {
+  /* The user has asked for voice control (tapped the toggle on). */
+  isWanted: false,
+  /* The live recognizer object, or null. A NEW object is created for
+     every recognition session, because Safari recognizers that are
+     restarted after ending are reported to become unresponsive. */
+  recognizer: null,
+  /* performance.now() of the most recent recognizer event of any kind. */
+  lastEventPerformanceMs: 0,
+  /* performance.now() at which the current recognition session started. */
+  sessionStartPerformanceMs: 0,
+  /* Count of recognition sessions in a row that ended almost at once. */
+  consecutiveShortSessions: 0,
+  /* For each result slot of the current recognizer, how many command
+     words have already been acted on. The recognizer re-reports the same
+     words as it refines a transcript; this prevents acting on them twice. */
+  handledCommandCountByResultIndex: new Map(),
+  /* performance.now() at which the last command was accepted. */
+  lastCommandPerformanceMs: -Infinity,
+  /* Timer handles. */
+  restartTimeoutHandle: null,
+  watchdogIntervalHandle: null,
+  heardMessageTimeoutHandle: null,
+  /* True while the voice notice shows only the "tap the toggle to turn
+     voice on" hint. That hint refers to a button on the setup view, so it
+     is hidden while the timer view is showing. */
+  noticeIsSetupHint: false
+};
+
+const VOICE_LISTENING_MESSAGE =
+  "Voice control is on. Say \u201cstart\u201d, \u201cpause\u201d, or \u201cstop\u201d.";
+
+/**
+ * The browser's speech recognition constructor, or undefined if absent.
+ * Safari exposes it under the webkit prefix.
+ */
+function getSpeechRecognitionConstructor() {
+  return window.SpeechRecognition || window.webkitSpeechRecognition;
+}
+
+/**
+ * Show a line of text in the voice notice area.
+ */
+function showVoiceNotice(messageText, isSetupHint) {
+  elements.voiceNotice.textContent = messageText;
+  voice.noticeIsSetupHint = (isSetupHint === true);
+  renderVoiceNoticeVisibility();
+}
+
+/**
+ * Hide the voice notice when it is only the setup hint and the setup view
+ * is not on screen; show it in every other case.
+ */
+function renderVoiceNoticeVisibility() {
+  elements.voiceNotice.hidden =
+    voice.noticeIsSetupHint && timer.state !== STATE_IDLE;
+}
+
+/**
+ * Refresh the voice toggle button's caption.
+ */
+function renderVoiceToggle() {
+  elements.voiceToggleButton.textContent =
+    voice.isWanted ? "Turn voice control off" : "Turn voice control on";
+}
+
+/**
+ * Turn voice control off and explain why in plain words.
+ */
+function disableVoiceControl(reasonText) {
+  voice.isWanted = false;
+  window.clearTimeout(voice.restartTimeoutHandle);
+  window.clearInterval(voice.watchdogIntervalHandle);
+  voice.watchdogIntervalHandle = null;
+  discardRecognizer();
+  applyAudioSessionType(false);
+  renderVoiceToggle();
+  if (reasonText) {
+    /* Turned off by a failure: say why, and keep the notice visible. */
+    showVoiceNotice("Voice control is off (" + reasonText +
+                    "). The buttons work as usual.");
+  } else {
+    /* Turned off by the user's own tap: show the ordinary setup hint. */
+    showVoiceNotice("Voice control is off. Tap \u201cTurn voice control on\u201d to use it.", true);
+  }
+}
+
+/**
+ * Detach and abort the current recognizer, if any.
+ */
+function discardRecognizer() {
+  if (voice.recognizer !== null) {
+    const oldRecognizer = voice.recognizer;
+    voice.recognizer = null;
+    /* Remove the handlers first, so the abort does not trigger a restart. */
+    oldRecognizer.onstart = null;
+    oldRecognizer.onresult = null;
+    oldRecognizer.onerror = null;
+    oldRecognizer.onend = null;
+    try {
+      oldRecognizer.abort();
+    } catch (abortError) {
+      /* It was not running; nothing to abort. */
+    }
+  }
+}
+
+/**
+ * Count the command words in a transcript and return them in order.
+ * Only whole words count: "restart" does not contain the command "start".
+ */
+function extractCommandWords(transcriptText) {
+  const allWords = transcriptText.toLowerCase().match(/[a-z]+/g) || [];
+  return allWords.filter(function (word) {
+    return VOICE_COMMAND_WORDS.indexOf(word) !== -1;
+  });
+}
+
+/**
+ * Carry out one recognized command word.
+ */
+function executeVoiceCommand(commandWord) {
+  if (commandWord === VOICE_COMMAND_START) {
+    performStartCommand();
+  } else if (commandWord === VOICE_COMMAND_PAUSE) {
+    performPauseCommand();
+  } else if (commandWord === VOICE_COMMAND_STOP) {
+    performStopCommand();
+  }
+
+  /* Briefly confirm on screen what was heard. */
+  showVoiceNotice("Heard: \u201c" + commandWord + "\u201d");
+  window.clearTimeout(voice.heardMessageTimeoutHandle);
+  voice.heardMessageTimeoutHandle = window.setTimeout(function () {
+    if (voice.isWanted) {
+      showVoiceNotice(VOICE_LISTENING_MESSAGE);
+    }
+  }, VOICE_HEARD_MESSAGE_DURATION_MS);
+}
+
+/**
+ * Handle a recognition result event: look for NEW command words and act
+ * on the most recent one, subject to the cooldown.
+ */
+function handleRecognitionResult(recognitionEvent) {
+  voice.lastEventPerformanceMs = performance.now();
+  /* Hearing anything at all proves the recognizer is working. */
+  voice.consecutiveShortSessions = 0;
+
+  for (let resultIndex = recognitionEvent.resultIndex;
+       resultIndex < recognitionEvent.results.length;
+       resultIndex += 1) {
+    const BEST_ALTERNATIVE_INDEX = 0;
+    const transcriptText =
+      recognitionEvent.results[resultIndex][BEST_ALTERNATIVE_INDEX].transcript;
+    const commandWords = extractCommandWords(transcriptText);
+    const alreadyHandledCount =
+      voice.handledCommandCountByResultIndex.get(resultIndex) || 0;
+
+    if (commandWords.length > alreadyHandledCount) {
+      voice.handledCommandCountByResultIndex.set(resultIndex, commandWords.length);
+
+      const nowMs = performance.now();
+      if (nowMs - voice.lastCommandPerformanceMs >= VOICE_COMMAND_COOLDOWN_MS) {
+        voice.lastCommandPerformanceMs = nowMs;
+        executeVoiceCommand(commandWords[commandWords.length - 1]);
+      }
+    }
+  }
+}
+
+/**
+ * Handle a recognition error. Permission problems are final; anything
+ * else is left to the "end" handler, which restarts recognition.
+ */
+function handleRecognitionError(errorEvent) {
+  voice.lastEventPerformanceMs = performance.now();
+  const errorCode = errorEvent.error;
+  if (errorCode === "not-allowed" || errorCode === "service-not-allowed") {
+    disableVoiceControl("microphone or speech recognition permission was not given");
+  } else if (errorCode === "audio-capture") {
+    disableVoiceControl("no microphone is available");
+  } else if (errorCode === "language-not-supported") {
+    disableVoiceControl("speech recognition does not support English on this device");
+  }
+  /* "no-speech", "aborted", "network" and others: the session will end,
+     and handleRecognitionEnd decides whether to try again. */
+}
+
+/**
+ * Handle the end of a recognition session. Safari ends sessions after a
+ * few seconds of silence, so this normally just starts a new one.
+ */
+function handleRecognitionEnd() {
+  const nowMs = performance.now();
+  voice.lastEventPerformanceMs = nowMs;
+  voice.recognizer = null;
+  if (!voice.isWanted) {
+    return;
+  }
+
+  /* Give up if sessions keep dying immediately: recognition is broken. */
+  if (nowMs - voice.sessionStartPerformanceMs < VOICE_SHORT_SESSION_THRESHOLD_MS) {
+    voice.consecutiveShortSessions += 1;
+  } else {
+    voice.consecutiveShortSessions = 0;
+  }
+  if (voice.consecutiveShortSessions >= VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS) {
+    disableVoiceControl("speech recognition keeps stopping on this device");
+    return;
+  }
+
+  window.clearTimeout(voice.restartTimeoutHandle);
+  voice.restartTimeoutHandle =
+    window.setTimeout(startRecognitionSession, VOICE_RESTART_DELAY_MS);
+}
+
+/**
+ * Create a fresh recognizer and start listening.
+ */
+function startRecognitionSession() {
+  if (!voice.isWanted || document.hidden) {
+    return;
+  }
+  const SpeechRecognitionConstructor = getSpeechRecognitionConstructor();
+  discardRecognizer();
+
+  let recognizer;
+  try {
+    recognizer = new SpeechRecognitionConstructor();
+    recognizer.lang = VOICE_RECOGNITION_LANGUAGE;
+    recognizer.continuous = true;       /* keep listening across phrases   */
+    recognizer.interimResults = true;   /* react before the phrase is final */
+    recognizer.onstart = function () {
+      voice.lastEventPerformanceMs = performance.now();
+    };
+    recognizer.onresult = handleRecognitionResult;
+    recognizer.onerror = handleRecognitionError;
+    recognizer.onend = handleRecognitionEnd;
+
+    voice.recognizer = recognizer;
+    voice.handledCommandCountByResultIndex = new Map();
+    voice.sessionStartPerformanceMs = performance.now();
+    voice.lastEventPerformanceMs = voice.sessionStartPerformanceMs;
+    recognizer.start();
+  } catch (startError) {
+    voice.recognizer = null;
+    disableVoiceControl("speech recognition could not be started");
+  }
+}
+
+/**
+ * Watchdog: if the recognizer has been completely silent (no events of
+ * any kind) for too long, assume it has hung, and replace it.
+ */
+function runVoiceWatchdog() {
+  if (!voice.isWanted || document.hidden) {
+    return;
+  }
+  if (performance.now() - voice.lastEventPerformanceMs > VOICE_WATCHDOG_SILENCE_MS) {
+    startRecognitionSession();
+  }
+}
+
+/**
+ * Turn voice control on. Must be called from a tap, because Safari only
+ * shows the microphone permission prompt in response to a user gesture.
+ */
+function enableVoiceControl() {
+  if (!getSpeechRecognitionConstructor()) {
+    disableVoiceControl("this browser does not offer speech recognition");
+    return;
+  }
+  voice.isWanted = true;
+  voice.consecutiveShortSessions = 0;
+  applyAudioSessionType(true);
+  renderVoiceToggle();
+  showVoiceNotice(VOICE_LISTENING_MESSAGE);
+  startRecognitionSession();
+  if (voice.watchdogIntervalHandle === null) {
+    voice.watchdogIntervalHandle =
+      window.setInterval(runVoiceWatchdog, VOICE_WATCHDOG_CHECK_INTERVAL_MS);
+  }
+}
+
+
+/* ====================================================================== */
+/* 10. PAGE VISIBILITY: phone locked, or Safari sent to the background    */
+/* ====================================================================== */
+
+/**
+ * When the page is hidden, Safari stops timers and audio. A running
+ * session is therefore paused at once, at a known moment, and the user is
+ * told so on return. Nothing ever jumps silently.
+ */
+function handleVisibilityChange() {
+  if (document.hidden) {
+    if (timer.state === STATE_RUNNING) {
+      pauseSession();
+      showTimerNotice("Paused: Safari went to the background or the phone was " +
+                      "locked. Press Resume to continue.");
+    }
+    /* The microphone is released while the page is hidden. */
+    discardRecognizer();
+  } else {
+    /* Back in view: the wake lock was released by Safari, so ask again,
+       and bring voice recognition back if the user had it on. */
+    if (isSessionActive()) {
+      acquireScreenWakeLock();
+    }
+    if (voice.isWanted) {
+      startRecognitionSession();
+    }
+  }
+}
+
+
+/* ====================================================================== */
+/* 11. START-UP: build the setup view and wire the controls               */
+/* ====================================================================== */
+
+buildSetupRows(loadSettings());
+renderControls();
+renderVoiceToggle();
+applyAudioSessionType(false);
+
+if (getSpeechRecognitionConstructor()) {
+  showVoiceNotice("Voice control is off. Tap \u201cTurn voice control on\u201d to use it.", true);
+} else {
+  showVoiceNotice("Voice control is off (this browser does not offer speech " +
+                  "recognition). The buttons work as usual.");
+  elements.voiceToggleButton.hidden = true;
+}
+
+/* Every button tap also unlocks audio, because each tap is a user gesture
+   and Safari requires one before any sound can play. */
+elements.startButton.addEventListener("click", function () {
+  unlockAudio();
+  performStartCommand();
+});
+
+elements.pauseButton.addEventListener("click", function () {
+  unlockAudio();
+  performPauseButtonCommand();
+});
+
+elements.stopButton.addEventListener("click", function () {
+  unlockAudio();
+  performStopCommand();
+});
+
+elements.voiceToggleButton.addEventListener("click", function () {
+  /* Unlocking audio here matters: it lets a later SPOKEN "start" produce
+     sound even though no Start tap ever happened. */
+  unlockAudio();
+  if (voice.isWanted) {
+    disableVoiceControl("");
+  } else {
+    enableVoiceControl();
+  }
+});
+
+document.addEventListener("visibilitychange", handleVisibilityChange);
+</script>
+</body>
+</html>
