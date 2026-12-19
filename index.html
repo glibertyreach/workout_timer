@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 40;
+const APP_VERSION_NUMBER = 41;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -578,6 +578,28 @@ function buildTripletMelody(firstFrequencyHz, secondFrequencyHz, thirdFrequencyH
     });
 }
 
+/* Even division of one chord's time among its melody notes.
+     FIGURE_SPAN   the time one chord has before the next begins (the
+                   chords of a countdown are one second apart)
+     NOTE_GAP      each note stops this long before the next begins, so
+                   that repeated notes of one pitch are heard separately */
+const MELODY_FIGURE_SPAN_SECONDS    = 1.0;
+const MELODY_EVEN_NOTE_GAP_SECONDS  = 0.035;
+
+/**
+ * Build the melody notes of one chord as an even group: the chord's
+ * second is divided equally among the frequencies given, in order. Five
+ * frequencies make a quintuplet, four a quadruplet, and so on.
+ */
+function buildEvenMelody(frequenciesHz) {
+  const noteSpacingSeconds = MELODY_FIGURE_SPAN_SECONDS / frequenciesHz.length;
+  return frequenciesHz.map(function (frequencyHz, noteIndex) {
+    return { offsetSeconds: noteIndex * noteSpacingSeconds,
+             frequencyHz: frequencyHz,
+             durationSeconds: noteSpacingSeconds - MELODY_EVEN_NOTE_GAP_SECONDS };
+  });
+}
+
 /**
  * Build the two melody notes of one chord in the long-short rhythm.
  */
@@ -617,17 +639,20 @@ const COUNTDOWN_PROGRESSIONS = {
      the arrival is settled without being sweet.
 
      The melody is soft and stays inside a minor third, moving only by
-     step or not at all: G G G | G Ab | Bb Ab | Ab Ab | G. It opens with
-     a dotted triplet on G (long, very short, short); each
-     of the next three chords carries the same long-short rhythm (a long
-     note on the beat and a short pickup before the next chord); the last
-     note is held. It turns around G, leans up through A flat to B flat,
-     hangs on A flat (the flat ninth) over the tension chord, and settles
-     back a semitone onto G, the fifth of the final chord. */
+     step or not at all:
+         G G G G G | G G Ab Ab | Bb Bb Ab | Ab Ab | G.
+     Its rhythm is a countdown in itself: the five chords carry five,
+     four, three, two and one even notes, so the notes grow longer as the
+     end approaches and the tune slows to a halt on its last, held note.
+     It turns around G, leans up through A flat to B flat, hangs on A flat
+     (the flat ninth) over the tension chord, and settles back a semitone
+     onto G, the fifth of the final chord.
+     (Earlier rhythms, whose builder functions are kept above: a dotted
+     triplet on the first chord, then a long note with a short pickup on
+     each of the next three.) */
   [COUNTDOWN_PROGRESSION_NOCTURNE]: [
-    /* Abmaj7(#11), no third:   Ab2 | G3 Ab3 D4 Eb4   melody: G4, G4, G4
-       (a dotted triplet on one pitch; as played, a fourth higher, C5 C5
-       C5. Forms that moved off the main note were tried and dropped: with
+    /* Abmaj7(#11), no third:   Ab2 | G3 Ab3 D4 Eb4   melody: G4 five times
+       (a quintuplet on one pitch; as played, a fourth higher, on C5. Forms that moved off the main note were tried and dropped: with
        these plain synthesized tones they sounded like a fairground organ
        or went muddy. As played they were C5 Db5 C5, C5 D5 C5, C5 B4 C5
        and B4 B4 C5.)
@@ -639,16 +664,16 @@ const COUNTDOWN_PROGRESSIONS = {
        the third it was:  103.83, 196.00, 207.65, 261.63, 293.66, 311.13
        Hz.) */
     { leadSeconds: 5, frequenciesHz: [103.83, 196.00, 207.65, 293.66, 311.13],
-      melody: buildDottedTripletMelody(392.00, 392.00, 392.00) },
-    /* Fm9:           F2 | Ab3 Eb4 G4        melody: G4, Ab4 */
+      melody: buildEvenMelody([392.00, 392.00, 392.00, 392.00, 392.00]) },
+    /* Fm9:           F2 | Ab3 Eb4 G4        melody: G4 G4 Ab4 Ab4  (quadruplet) */
     { leadSeconds: 4, frequenciesHz: [87.31, 207.65, 311.13, 392.00],
-      melody: buildLongShortMelody(392.00, 415.30) },
-    /* Dm7(b5):       D3 | Ab3 C4 F4         melody: Bb4, Ab4 */
+      melody: buildEvenMelody([392.00, 392.00, 415.30, 415.30]) },
+    /* Dm7(b5):       D3 | Ab3 C4 F4         melody: Bb4 Bb4 Ab4    (triplet) */
     { leadSeconds: 3, frequenciesHz: [146.83, 207.65, 261.63, 349.23],
-      melody: buildLongShortMelody(466.16, 415.30) },
-    /* G7(b9):        G2 | F3 B3 D4 G4 Ab4   melody: Ab4, Ab4   (the tension) */
+      melody: buildEvenMelody([466.16, 466.16, 415.30]) },
+    /* G7(b9):        G2 | F3 B3 D4 G4 Ab4   melody: Ab4 Ab4        (duplet; the tension) */
     { leadSeconds: 2, frequenciesHz: [98.00, 174.61, 246.94, 293.66, 392.00, 415.30],
-      melody: buildLongShortMelody(415.30, 415.30) },
+      melody: buildEvenMelody([415.30, 415.30]) },
     /* Cm(add9):      C3 | G3 D4 Eb4 G4      melody: G4, held   (the resolution) */
     { leadSeconds: 1, frequenciesHz: [130.81, 196.00, 293.66, 311.13, 392.00],
       melody: [{ offsetSeconds: 0.0, frequencyHz: 392.00, durationSeconds: 0.85 }] }
@@ -839,6 +864,8 @@ const COUNTDOWN_MELODY_ENABLED              = true;
 const INSTRUMENT_VOICE_ENGLISH_HORN     = "englishHorn";
 const INSTRUMENT_VOICE_CLASSICAL_GUITAR = "classicalGuitar";
 const INSTRUMENT_VOICE_FRENCH_HORN      = "frenchHorn";
+const INSTRUMENT_VOICE_FLUTE            = "flute";
+const INSTRUMENT_VOICE_CLARINET         = "clarinet";
 const INSTRUMENT_VOICES = {
   /* A double reed: nasal and dark. Its overtones are nearly as strong as
      its fundamental, it speaks gently, and a held note gains a slight
@@ -868,12 +895,38 @@ const INSTRUMENT_VOICES = {
      No vibrato, so that held chords, and the clashes within them, stay
      steady. */
   [INSTRUMENT_VOICE_FRENCH_HORN]: {
-    harmonicAmplitudes: [1.00, 0.60, 0.35, 0.18, 0.08, 0.04, 0.02],
+    /* Thinned: with stronger overtones (1.00, 0.60, 0.35, 0.18, 0.08,
+       0.04, 0.02, and the filter opening to 2200 Hz) the low chords were
+       muddy. */
+    harmonicAmplitudes: [1.00, 0.35, 0.14, 0.05, 0.02],
     attackSeconds: 0.09,
     releaseSeconds: 0.28,
     decayTimeConstantSeconds: null,
     vibrato: null,
-    brightness: { startCutoffHz: 500, endCutoffHz: 2200, sweepSeconds: 0.14 }
+    brightness: { startCutoffHz: 500, endCutoffHz: 1600, sweepSeconds: 0.14 }
+  },
+  /* A flute: close to a pure tone, with only a trace of overtones, a
+     gentle start and a light vibrato on held notes. Having so little
+     color of its own, it has the least to sound artificial about. */
+  [INSTRUMENT_VOICE_FLUTE]: {
+    harmonicAmplitudes: [1.00, 0.22, 0.07, 0.025],
+    attackSeconds: 0.05,
+    releaseSeconds: 0.09,
+    decayTimeConstantSeconds: null,
+    vibrato: { rateHz: 5.0, depthCents: 5, delaySeconds: 0.15, rampSeconds: 0.15 },
+    brightness: null
+  },
+  /* A clarinet in its low, dark register: hollow, because the odd
+     overtones (third, fifth, seventh) are present and the even ones are
+     almost absent. Not in use; kept as a darker alternative to the flute
+     for the melody. */
+  [INSTRUMENT_VOICE_CLARINET]: {
+    harmonicAmplitudes: [1.00, 0.04, 0.42, 0.03, 0.18, 0.02, 0.07],
+    attackSeconds: 0.05,
+    releaseSeconds: 0.09,
+    decayTimeConstantSeconds: null,
+    vibrato: null,
+    brightness: null
   }
 };
 
@@ -890,13 +943,14 @@ const INSTRUMENT_VOICES = {
 const DEFAULT_COUNTDOWN_MELODY_STYLE =
   { instrumentVoice: null, waveform: "triangle", peakGain: 0.4, releaseSeconds: 0.10 };
 const COUNTDOWN_MELODY_STYLES = {
-  /* An English horn line, kept well under the chords. (Before the
-     instrument voices existed this was a plain sine at peakGain 0.16;
-     setting instrumentVoice to null brings that back. The horn is set a
-     little lower because its overtones make it sound louder.) */
+  /* A flute line, kept well under the chords. Alternatives that can be
+     named here instead: INSTRUMENT_VOICE_CLARINET (darker, hollow), and
+     INSTRUMENT_VOICE_ENGLISH_HORN (tried at peakGain 0.13 and found too
+     reedy and artificial). Setting instrumentVoice to null gives the
+     plain sine that was used before the instrument voices existed. */
   [COUNTDOWN_PROGRESSION_NOCTURNE]: {
-    instrumentVoice: INSTRUMENT_VOICE_ENGLISH_HORN,
-    waveform: "sine", peakGain: 0.13, releaseSeconds: 0.12
+    instrumentVoice: INSTRUMENT_VOICE_FLUTE,
+    waveform: "sine", peakGain: 0.16, releaseSeconds: 0.12
   }
 };
 const ACTIVE_COUNTDOWN_MELODY_STYLE =
