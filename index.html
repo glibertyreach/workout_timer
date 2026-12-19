@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 41;
+const APP_VERSION_NUMBER = 42;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -918,8 +918,7 @@ const INSTRUMENT_VOICES = {
   },
   /* A clarinet in its low, dark register: hollow, because the odd
      overtones (third, fifth, seventh) are present and the even ones are
-     almost absent. Not in use; kept as a darker alternative to the flute
-     for the melody. */
+     almost absent. */
   [INSTRUMENT_VOICE_CLARINET]: {
     harmonicAmplitudes: [1.00, 0.04, 0.42, 0.03, 0.18, 0.02, 0.07],
     attackSeconds: 0.05,
@@ -943,14 +942,17 @@ const INSTRUMENT_VOICES = {
 const DEFAULT_COUNTDOWN_MELODY_STYLE =
   { instrumentVoice: null, waveform: "triangle", peakGain: 0.4, releaseSeconds: 0.10 };
 const COUNTDOWN_MELODY_STYLES = {
-  /* A flute line, kept well under the chords. Alternatives that can be
-     named here instead: INSTRUMENT_VOICE_CLARINET (darker, hollow), and
-     INSTRUMENT_VOICE_ENGLISH_HORN (tried at peakGain 0.13 and found too
-     reedy and artificial). Setting instrumentVoice to null gives the
-     plain sine that was used before the instrument voices existed. */
+  /* A clarinet line, kept well under the chords. Its hollow color (odd
+     overtones only) is meant to set it apart from the horn chords, whose
+     overtones are of every order. Alternatives that can be named here
+     instead: INSTRUMENT_VOICE_FLUTE (tried at peakGain 0.16; too close
+     to the horns to stand apart from them) and
+     INSTRUMENT_VOICE_ENGLISH_HORN (tried at peakGain 0.13; too reedy and
+     artificial). Setting instrumentVoice to null gives the plain sine
+     that was used before the instrument voices existed. */
   [COUNTDOWN_PROGRESSION_NOCTURNE]: {
-    instrumentVoice: INSTRUMENT_VOICE_FLUTE,
-    waveform: "sine", peakGain: 0.16, releaseSeconds: 0.12
+    instrumentVoice: INSTRUMENT_VOICE_CLARINET,
+    waveform: "sine", peakGain: 0.15, releaseSeconds: 0.12
   }
 };
 const ACTIVE_COUNTDOWN_MELODY_STYLE =
