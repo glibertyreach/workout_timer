@@ -25,8 +25,8 @@
     - A tone at the start of every interval.
     - A pure tone at the halfway point of each work interval.
     - A countdown at the end of every interval (work, rest, long rest,
-      get ready): a descending major scale, G5 F5 E5 D5 C5, one note at
-      each of 5, 4, 3, 2, and 1 s before the end.
+      get ready): five chords, descending from G major to C major at
+      middle C, one at each of 5, 4, 3, 2, and 1 s before the end.
     - A triple click 10 s before the end of a long rest.
     - When an interval is too short for all of its cues, the less
       important cues are dropped so that no two sounds overlap.
@@ -225,6 +225,16 @@
   @keyframes paused-blink { to { opacity: 0.35; } }
 
   /* ----------------------------- Notices ---------------------------- */
+  /* The raw transcript is a diagnostic, so it is set smaller and dimmer,
+     and long text is cut off rather than allowed to push the buttons down. */
+  #voice-transcript {
+    font-size: 0.85rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .notice {
     margin: 0.4rem 1rem 0 1rem;
     padding: 0.5rem 0.75rem;
@@ -284,6 +294,8 @@
 
 <!-- Plain-language notices. Each is hidden when it has nothing to say. -->
 <div id="voice-notice" class="notice" role="status"></div>
+<!-- Diagnostic line: the words the speech recognizer reported, unfiltered. -->
+<div id="voice-transcript" class="notice" hidden></div>
 <div id="timer-notice" class="notice" role="status" hidden></div>
 
 <!-- Primary controls. Voice control is only a second way to press these. -->
@@ -316,8 +328,8 @@ const MINUTES_PER_HOUR = 60;
    the worked example: 5 rounds of 40 s work / 20 s rest, 2 min long rest,
    3 blocks, which totals 18 minutes. */
 const SETTING_FIELDS = [
-  { key: "workSeconds",     label: "Work",             isDuration: true,  defaultValue: 40,  minimum: 1, maximum: 3600, stepSize: 5 },
-  { key: "restSeconds",     label: "Rest",             isDuration: true,  defaultValue: 20,  minimum: 0, maximum: 3600, stepSize: 5 },
+  { key: "workSeconds",     label: "Work",             isDuration: true,  defaultValue: 40,  minimum: 5, maximum: 3600, stepSize: 5 },
+  { key: "restSeconds",     label: "Rest",             isDuration: true,  defaultValue: 20,  minimum: 3, maximum: 3600, stepSize: 5 },
   { key: "roundsPerBlock",  label: "Rounds per block", isDuration: false, defaultValue: 5,   minimum: 1, maximum: 99,   stepSize: 1 },
   { key: "longRestSeconds", label: "Long rest",        isDuration: true,  defaultValue: 120, minimum: 0, maximum: 3600, stepSize: 10 },
   { key: "blockCount",      label: "Blocks",           isDuration: false, defaultValue: 3,   minimum: 1, maximum: 99,   stepSize: 1 },
@@ -357,20 +369,26 @@ const PHASE_LABEL_TEXT = {
 /* ---- When the click cues fire ---------------------------------------- */
 /* Fraction of a work interval at which the midpoint tone sounds. */
 const WORK_MIDPOINT_FRACTION = 0.5;
-/* End-of-interval countdown, used by every kind of interval: a major
-   scale descending to its fundamental, in the octave above middle C.
-   leadSeconds is "seconds before the interval ends" at which the note
-   starts; frequencyHz is its pitch in equal temperament (A4 = 440 Hz). */
-const INTERVAL_ENDING_COUNTDOWN_NOTES = [
-  { leadSeconds: 5, frequencyHz: 783.99 },   /* G5 */
-  { leadSeconds: 4, frequencyHz: 698.46 },   /* F5 */
-  { leadSeconds: 3, frequencyHz: 659.25 },   /* E5 */
-  { leadSeconds: 2, frequencyHz: 587.33 },   /* D5 */
-  { leadSeconds: 1, frequencyHz: 523.25 }    /* C5, the fundamental */
+/* End-of-interval countdown, used by every kind of interval: five chords
+   whose roots step down the C major scale from G4 to C4 (middle C). Each
+   chord is the triad that the scale itself builds on that root, so the
+   progression is G major, F major, E minor, D minor, C major (V, IV, iii,
+   ii, I) and comes to rest on C major at middle C.
+   leadSeconds is "seconds before the interval ends" at which the chord
+   starts; frequenciesHz are its notes in equal temperament (A4 = 440 Hz). */
+const INTERVAL_ENDING_COUNTDOWN_CHORDS = [
+  { leadSeconds: 5, frequenciesHz: [392.00, 493.88, 587.33] },   /* G major: G4 B4 D5 */
+  { leadSeconds: 4, frequenciesHz: [349.23, 440.00, 523.25] },   /* F major: F4 A4 C5 */
+  { leadSeconds: 3, frequenciesHz: [329.63, 392.00, 493.88] },   /* E minor: E4 G4 B4 */
+  { leadSeconds: 2, frequenciesHz: [293.66, 349.23, 440.00] },   /* D minor: D4 F4 A4 */
+  { leadSeconds: 1, frequenciesHz: [261.63, 329.63, 392.00] }    /* C major: C4 E4 G4 */
 ];
-const COUNTDOWN_NOTE_DURATION_SECONDS = 0.18;
-const COUNTDOWN_NOTE_WAVEFORM = "square";
-const COUNTDOWN_NOTE_PEAK_GAIN = 0.9;
+/* Each chord sounds for this long, the last part of which is a fade out.
+   The per-note gain is low because the notes of a chord add together. */
+const COUNTDOWN_CHORD_DURATION_SECONDS      = 0.45;
+const COUNTDOWN_CHORD_RELEASE_SECONDS       = 0.20;
+const COUNTDOWN_CHORD_WAVEFORM              = "triangle";
+const COUNTDOWN_CHORD_PEAK_GAIN_PER_NOTE    = 0.33;
 /* The triple click sounds this long before the end of a long rest. */
 const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
 
@@ -383,13 +401,13 @@ const MINIMUM_GAP_BETWEEN_CUES_SECONDS = 0.04;
 /* Importance of each kind of cue. A SMALLER number is MORE important and
    wins a collision. */
 const CUE_PRIORITY_START_TONE             = 1;
-const CUE_PRIORITY_COUNTDOWN_NOTE         = 2;
+const CUE_PRIORITY_COUNTDOWN_CHORD         = 2;
 const CUE_PRIORITY_LONG_REST_TRIPLE_CLICK = 3;
 const CUE_PRIORITY_MIDPOINT_TONE          = 4;
 
 /* ---- Tone shapes ------------------------------------------------------ */
 /* Start tones: work is high, rests are lower, so the ear can tell them
-   apart. There is no separate end tone: the last countdown note leads
+   apart. There is no separate end tone: the last countdown chord leads
    into the next interval's start tone. */
 const WORK_START_TONE_FREQUENCY_HZ      = 880;
 const REST_START_TONE_FREQUENCY_HZ      = 440;
@@ -398,7 +416,7 @@ const GET_READY_START_TONE_FREQUENCY_HZ = 587;
 const START_TONE_DURATION_SECONDS       = 0.45;
 
 /* Midpoint tone: a pure (sine) tone at concert pitch A = 440 Hz. Its soft
-   timbre sets it apart from the buzzy square-wave start tones and countdown notes. */
+   timbre sets it apart from the buzzy square-wave start tones. */
 const MIDPOINT_TONE_FREQUENCY_HZ        = 440;
 const MIDPOINT_TONE_DURATION_SECONDS    = 0.30;
 const MIDPOINT_TONE_WAVEFORM            = "sine";
@@ -412,8 +430,7 @@ const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
 const TRIPLE_CLICK_COUNT                = 3;
 
 /* Finish chord: a C major triad (C5, E5, G5) sounded together and left
-   to fade. It is built on the fundamental that the countdown scale ends
-   on. The soft triangle waveform and the long fade keep it plain. The
+   to fade. It is the chord the countdown ends on, one octave higher. The soft triangle waveform and the long fade keep it plain. The
    per-note gain is low because the three notes add together. */
 const FINISH_CHORD_FREQUENCIES_HZ       = [523.25, 659.25, 783.99];
 const FINISH_CHORD_DURATION_SECONDS     = 1.50;
@@ -481,6 +498,9 @@ const VOICE_WATCHDOG_CHECK_INTERVAL_MS = 5000;
    itself off instead of restarting forever. */
 const VOICE_SHORT_SESSION_THRESHOLD_MS = 1000;
 const VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS = 5;
+/* The raw-transcript line shows at most this many characters, taken from
+   the END of what was heard, so the newest words are always visible. */
+const VOICE_TRANSCRIPT_DISPLAY_MAXIMUM_CHARACTERS = 60;
 /* How long the "Heard: ..." confirmation stays on screen. */
 const VOICE_HEARD_MESSAGE_DURATION_MS = 2500;
 
@@ -496,7 +516,7 @@ const SOUND_WORK_START      = "workStart";
 const SOUND_REST_START      = "restStart";
 const SOUND_LONG_REST_START = "longRestStart";
 const SOUND_MIDPOINT_TONE   = "midpointTone";
-const SOUND_COUNTDOWN_NOTE  = "countdownNote";
+const SOUND_COUNTDOWN_CHORD = "countdownChord";
 const SOUND_TRIPLE_CLICK    = "tripleClick";
 const SOUND_SESSION_FINISH  = "sessionFinish";
 
@@ -608,8 +628,8 @@ function computeSoundSpanSeconds(soundName) {
     case SOUND_REST_START:
     case SOUND_LONG_REST_START:
       return START_TONE_DURATION_SECONDS;
-    case SOUND_COUNTDOWN_NOTE:
-      return COUNTDOWN_NOTE_DURATION_SECONDS;
+    case SOUND_COUNTDOWN_CHORD:
+      return COUNTDOWN_CHORD_DURATION_SECONDS;
     case SOUND_MIDPOINT_TONE:
       return MIDPOINT_TONE_DURATION_SECONDS;
     case SOUND_TRIPLE_CLICK:
@@ -631,30 +651,31 @@ function computeSoundSpanSeconds(soundName) {
  * already kept. The result: however short the phase, no two of its sounds
  * overlap, and the sounds that survive are the most important ones.
  *
- * Each returned cue is { timeSeconds, soundName, frequencyHz }, where
+ * Each returned cue is { timeSeconds, soundName, frequenciesHz }, where
  * timeSeconds is the moment on the session timeline at which the sound
- * STARTS. frequencyHz is set only for countdown notes, whose pitch varies
- * from note to note; for every other sound it is undefined.
+ * STARTS. frequenciesHz (a list of pitches) is set only for countdown
+ * chords, which differ from one to the next; for every other sound it is
+ * undefined.
  */
 function buildCuesForPhase(phase) {
   const candidates = [];
 
   /* Add a candidate that starts at an absolute time on the timeline. */
-  function addCandidateAtTime(timeSeconds, soundName, priority, frequencyHz) {
+  function addCandidateAtTime(timeSeconds, soundName, priority, frequenciesHz) {
     candidates.push({
       timeSeconds: timeSeconds,
       endSeconds: timeSeconds + computeSoundSpanSeconds(soundName),
       soundName: soundName,
       priority: priority,
-      frequencyHz: frequencyHz
+      frequenciesHz: frequenciesHz
     });
   }
 
   /* Add a candidate that starts leadSeconds before the phase ends. It is
      left out when the phase is not even that long. */
-  function addCandidateBeforePhaseEnd(leadSeconds, soundName, priority, frequencyHz) {
+  function addCandidateBeforePhaseEnd(leadSeconds, soundName, priority, frequenciesHz) {
     if (phase.durationSeconds >= leadSeconds) {
-      addCandidateAtTime(phase.endSeconds - leadSeconds, soundName, priority, frequencyHz);
+      addCandidateAtTime(phase.endSeconds - leadSeconds, soundName, priority, frequenciesHz);
     }
   }
 
@@ -670,10 +691,10 @@ function buildCuesForPhase(phase) {
   addCandidateAtTime(phase.startSeconds, START_SOUND_BY_PHASE_KIND[phase.kind],
                      CUE_PRIORITY_START_TONE);
 
-  /* End-of-interval countdown: the descending scale, one note per second. */
-  for (const countdownNote of INTERVAL_ENDING_COUNTDOWN_NOTES) {
-    addCandidateBeforePhaseEnd(countdownNote.leadSeconds, SOUND_COUNTDOWN_NOTE,
-                               CUE_PRIORITY_COUNTDOWN_NOTE, countdownNote.frequencyHz);
+  /* End-of-interval countdown: the chord progression, one chord per second. */
+  for (const countdownChord of INTERVAL_ENDING_COUNTDOWN_CHORDS) {
+    addCandidateBeforePhaseEnd(countdownChord.leadSeconds, SOUND_COUNTDOWN_CHORD,
+                               CUE_PRIORITY_COUNTDOWN_CHORD, countdownChord.frequenciesHz);
   }
 
   /* Long rests only: an earlier triple click. */
@@ -715,14 +736,14 @@ function buildCuesForPhase(phase) {
     return {
       timeSeconds: keptCue.timeSeconds,
       soundName: keptCue.soundName,
-      frequencyHz: keptCue.frequencyHz
+      frequenciesHz: keptCue.frequenciesHz
     };
   });
 }
 
 /**
  * Build the list of sound cues for a whole schedule, sorted by time.
- * Each cue is { timeSeconds, soundName, frequencyHz }.
+ * Each cue is { timeSeconds, soundName, frequenciesHz }.
  *
  * Collisions are resolved within each phase (see buildCuesForPhase).
  */
@@ -883,6 +904,7 @@ const elements = {
   progressLine:       document.getElementById("progress-line"),
   totalRemainingLine: document.getElementById("total-remaining-line"),
   voiceNotice:        document.getElementById("voice-notice"),
+  voiceTranscript:    document.getElementById("voice-transcript"),
   timerNotice:        document.getElementById("timer-notice"),
   startButton:        document.getElementById("start-button"),
   pauseButton:        document.getElementById("pause-button"),
@@ -1191,11 +1213,26 @@ function scheduleStartTone(startTime, frequencyHz) {
 }
 
 /**
- * Schedule one note of the end-of-interval countdown scale.
+ * Schedule a chord: every listed pitch starts together and fades together.
+ *   frequenciesHz    the pitches of the chord
+ *   peakGainPerNote  loudness of EACH note; the notes add together
+ * The other arguments are as for scheduleBeep.
  */
-function scheduleCountdownNote(startTime, frequencyHz) {
-  scheduleBeep(startTime, frequencyHz, COUNTDOWN_NOTE_DURATION_SECONDS,
-               COUNTDOWN_NOTE_WAVEFORM, COUNTDOWN_NOTE_PEAK_GAIN);
+function scheduleChord(startTime, frequenciesHz, durationSeconds, waveform,
+                       peakGainPerNote, fadeOutSeconds) {
+  for (const frequencyHz of frequenciesHz) {
+    scheduleBeep(startTime, frequencyHz, durationSeconds, waveform,
+                 peakGainPerNote, fadeOutSeconds);
+  }
+}
+
+/**
+ * Schedule one chord of the end-of-interval countdown progression.
+ */
+function scheduleCountdownChord(startTime, frequenciesHz) {
+  scheduleChord(startTime, frequenciesHz, COUNTDOWN_CHORD_DURATION_SECONDS,
+                COUNTDOWN_CHORD_WAVEFORM, COUNTDOWN_CHORD_PEAK_GAIN_PER_NOTE,
+                COUNTDOWN_CHORD_RELEASE_SECONDS);
 }
 
 /**
@@ -1207,23 +1244,20 @@ function scheduleMidpointTone(startTime) {
 }
 
 /**
- * Schedule the finish chord: every note of the triad starts together and
- * fades out together.
+ * Schedule the finish chord of the whole session.
  */
 function scheduleFinishChord(startTime) {
-  for (const frequencyHz of FINISH_CHORD_FREQUENCIES_HZ) {
-    scheduleBeep(startTime, frequencyHz, FINISH_CHORD_DURATION_SECONDS,
-                 FINISH_CHORD_WAVEFORM, FINISH_CHORD_PEAK_GAIN_PER_NOTE,
-                 FINISH_CHORD_RELEASE_SECONDS);
-  }
+  scheduleChord(startTime, FINISH_CHORD_FREQUENCIES_HZ, FINISH_CHORD_DURATION_SECONDS,
+                FINISH_CHORD_WAVEFORM, FINISH_CHORD_PEAK_GAIN_PER_NOTE,
+                FINISH_CHORD_RELEASE_SECONDS);
 }
 
 /**
  * Schedule the named sound to begin at the given AudioContext time.
- * frequencyHz is needed only for SOUND_COUNTDOWN_NOTE, the one sound whose
- * pitch is not fixed. Does nothing if audio is unavailable.
+ * frequenciesHz is needed only for SOUND_COUNTDOWN_CHORD, the one sound
+ * whose pitches are not fixed. Does nothing if audio is unavailable.
  */
-function scheduleSound(soundName, startTime, frequencyHz) {
+function scheduleSound(soundName, startTime, frequenciesHz) {
   if (audioContext === null) {
     return;
   }
@@ -1233,7 +1267,7 @@ function scheduleSound(soundName, startTime, frequencyHz) {
     case SOUND_REST_START:      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_LONG_REST_START: scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ); break;
     case SOUND_MIDPOINT_TONE:   scheduleMidpointTone(startTime);                                 break;
-    case SOUND_COUNTDOWN_NOTE:  scheduleCountdownNote(startTime, frequencyHz);                   break;
+    case SOUND_COUNTDOWN_CHORD: scheduleCountdownChord(startTime, frequenciesHz);                break;
     case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
     case SOUND_SESSION_FINISH:  scheduleFinishChord(startTime);                                  break;
     default: break;
@@ -1377,7 +1411,7 @@ function scheduleUpcomingCues(elapsedSeconds) {
       /* Translate "seconds from now" into the audio clock's time base. */
       scheduleSound(cue.soundName,
                     audioContext.currentTime + Math.max(0, secondsUntilCue),
-                    cue.frequencyHz);
+                    cue.frequenciesHz);
     }
   }
 }
@@ -1740,6 +1774,25 @@ function renderVoiceNoticeVisibility() {
 }
 
 /**
+ * Show, on the diagnostic line, exactly what the recognizer reported:
+ * every word, whether or not it is a command. Only the most recent
+ * characters are kept.
+ */
+function showVoiceTranscript(transcriptText) {
+  const recentText = transcriptText.trim().slice(-VOICE_TRANSCRIPT_DISPLAY_MAXIMUM_CHARACTERS);
+  elements.voiceTranscript.textContent = "Transcript: " + recentText;
+  elements.voiceTranscript.hidden = false;
+}
+
+/**
+ * Clear and hide the diagnostic transcript line.
+ */
+function hideVoiceTranscript() {
+  elements.voiceTranscript.hidden = true;
+  elements.voiceTranscript.textContent = "";
+}
+
+/**
  * Refresh the voice toggle button's caption.
  */
 function renderVoiceToggle() {
@@ -1756,6 +1809,7 @@ function disableVoiceControl(reasonText) {
   window.clearInterval(voice.watchdogIntervalHandle);
   voice.watchdogIntervalHandle = null;
   discardRecognizer();
+  hideVoiceTranscript();
   applyAudioSessionType(false);
   renderVoiceToggle();
   if (reasonText) {
@@ -1843,6 +1897,7 @@ function handleRecognitionResult(recognitionEvent) {
     const BEST_ALTERNATIVE_INDEX = 0;
     const transcriptText =
       recognitionEvent.results[resultIndex][BEST_ALTERNATIVE_INDEX].transcript;
+    showVoiceTranscript(transcriptText);
     const commandWords = extractCommandWords(transcriptText);
     const alreadyHandledCount =
       voice.handledCommandCountByResultIndex.get(resultIndex) || 0;
@@ -1966,6 +2021,7 @@ function enableVoiceControl() {
   applyAudioSessionType(true);
   renderVoiceToggle();
   showVoiceNotice(VOICE_LISTENING_MESSAGE);
+  showVoiceTranscript("(nothing heard yet)");
   startRecognitionSession();
   if (voice.watchdogIntervalHandle === null) {
     voice.watchdogIntervalHandle =
