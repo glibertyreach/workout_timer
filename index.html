@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 43;
+const APP_VERSION_NUMBER = 44;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -585,6 +585,13 @@ function buildTripletMelody(firstFrequencyHz, secondFrequencyHz, thirdFrequencyH
                    that repeated notes of one pitch are heard separately */
 const MELODY_FIGURE_SPAN_SECONDS    = 1.0;
 const MELODY_EVEN_NOTE_GAP_SECONDS  = 0.035;
+/* Staccato. In a figure of at least this many notes (the quadruplet and
+   the quintuplet), the notes are short enough to run together, so each
+   one is cut to the given fraction of its share of the time and the rest
+   of its share is silence. Figures of fewer notes keep their full length
+   less NOTE_GAP. */
+const MELODY_STACCATO_MINIMUM_NOTE_COUNT   = 4;
+const MELODY_STACCATO_NOTE_LENGTH_FRACTION = 0.55;
 
 /**
  * Build the melody notes of one chord as an even group: the chord's
@@ -593,10 +600,14 @@ const MELODY_EVEN_NOTE_GAP_SECONDS  = 0.035;
  */
 function buildEvenMelody(frequenciesHz) {
   const noteSpacingSeconds = MELODY_FIGURE_SPAN_SECONDS / frequenciesHz.length;
+  const isStaccato = frequenciesHz.length >= MELODY_STACCATO_MINIMUM_NOTE_COUNT;
+  const noteDurationSeconds = isStaccato
+    ? noteSpacingSeconds * MELODY_STACCATO_NOTE_LENGTH_FRACTION
+    : noteSpacingSeconds - MELODY_EVEN_NOTE_GAP_SECONDS;
   return frequenciesHz.map(function (frequencyHz, noteIndex) {
     return { offsetSeconds: noteIndex * noteSpacingSeconds,
              frequencyHz: frequencyHz,
-             durationSeconds: noteSpacingSeconds - MELODY_EVEN_NOTE_GAP_SECONDS };
+             durationSeconds: noteDurationSeconds };
   });
 }
 
@@ -912,11 +923,15 @@ const INSTRUMENT_VOICES = {
        0.04, 0.02, and the filter opening to 2200 Hz) the low chords were
        muddy. */
     harmonicAmplitudes: [1.00, 0.35, 0.14, 0.05, 0.02],
-    attackSeconds: 0.09,
-    releaseSeconds: 0.28,
+    /* A slow swell and a slow fade, and a brightening that is just as
+       gradual, so that a chord arrives without a pulse. (With a quicker
+       start, 0.09 s, and the brightening over 0.14 s, each chord gave a
+       distinct beat.) */
+    attackSeconds: 0.16,
+    releaseSeconds: 0.32,
     decayTimeConstantSeconds: null,
     vibrato: null,
-    brightness: { startCutoffHz: 500, endCutoffHz: 1600, sweepSeconds: 0.14 }
+    brightness: { startCutoffHz: 700, endCutoffHz: 1600, sweepSeconds: 0.25 }
   },
   /* A flute: close to a pure tone, with only a trace of overtones, a
      gentle start and a light vibrato on held notes. Having so little
@@ -981,12 +996,24 @@ const ACTIVE_COUNTDOWN_MELODY_STYLE =
      strumStaggerSeconds
                         each note of the chord starts this long after the
                         one below it, lowest first, as when a thumb is
-                        drawn across the strings; 0 sounds them together */
+                        drawn across the strings; 0 sounds them together
+     soundingSeconds    how long each chord sounds, its fade included.
+                        The chords are one second apart, so a value above
+                        1 makes each chord overlap the start of the next
+                        (legato), and a value below 1 leaves a breath
+                        between them. Used only with an instrument voice;
+                        the plain chord always lasts
+                        COUNTDOWN_CHORD_DURATION_SECONDS. */
 const DEFAULT_COUNTDOWN_CHORD_STYLE = {
   instrumentVoice: null,
   totalPeakGain: COUNTDOWN_CHORD_TOTAL_PEAK_GAIN,
-  strumStaggerSeconds: 0
+  strumStaggerSeconds: 0,
+  soundingSeconds: COUNTDOWN_CHORD_DURATION_SECONDS
 };
+/* However long a chord style lets its chords sound, a chord is silent
+   this long before the end of the interval, so that the last chord does
+   not run into the sound that starts the next interval. */
+const COUNTDOWN_CHORD_END_CLEARANCE_SECONDS = 0.05;
 /* A strummed classical guitar. A plucked chord dies away instead of
    holding, so it is set louder than the plain chord. It was tried under
    the horn melody of the nocturne and set aside in favor of the plain
@@ -994,14 +1021,20 @@ const DEFAULT_COUNTDOWN_CHORD_STYLE = {
 const STRUMMED_GUITAR_CHORD_STYLE = {
   instrumentVoice: INSTRUMENT_VOICE_CLASSICAL_GUITAR,
   totalPeakGain: 0.85,
-  strumStaggerSeconds: 0.014
+  strumStaggerSeconds: 0.014,
+  soundingSeconds: COUNTDOWN_CHORD_DURATION_SECONDS
 };
 /* A section of French horns: every note of the chord swells in together
-   and is held. */
+   and is held. The chords are legato: each sounds for longer than the one
+   second to the next chord, and its fade lies across the next chord's
+   swell, so that one chord dissolves into the next and only the change of
+   harmony marks the second. (At 0.85 s, with a gap before each new chord,
+   the accompaniment pulsed.) */
 const FRENCH_HORN_CHORD_STYLE = {
   instrumentVoice: INSTRUMENT_VOICE_FRENCH_HORN,
   totalPeakGain: 0.6,
-  strumStaggerSeconds: 0
+  strumStaggerSeconds: 0,
+  soundingSeconds: 1.22
 };
 /* The nocturne's chords are played by the horns. To hear it with the
    guitar instead, put STRUMMED_GUITAR_CHORD_STYLE in place of
@@ -2640,12 +2673,17 @@ function scheduleCountdownChord(startTime, countdownChord) {
                   COUNTDOWN_CHORD_WAVEFORM, peakGainPerNote,
                   COUNTDOWN_CHORD_RELEASE_SECONDS);
   } else {
+    /* The chord may outlast the second to the next chord, but never the
+       interval itself: leadSeconds is the time left when it starts. */
+    const chordSoundingSeconds = Math.min(
+      chordStyle.soundingSeconds,
+      countdownChord.leadSeconds - COUNTDOWN_CHORD_END_CLEARANCE_SECONDS);
     /* Strummed: the notes are listed lowest first, and each starts a
        moment after the one below it. All of them end together. */
     countdownChord.frequenciesHz.forEach(function (frequencyHz, noteIndex) {
       const strumDelaySeconds = noteIndex * chordStyle.strumStaggerSeconds;
       scheduleInstrumentNote(startTime + strumDelaySeconds, frequencyHz,
-                             COUNTDOWN_CHORD_DURATION_SECONDS - strumDelaySeconds,
+                             chordSoundingSeconds - strumDelaySeconds,
                              chordStyle.instrumentVoice, peakGainPerNote);
     });
   }
