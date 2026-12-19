@@ -411,7 +411,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 21;
+const APP_VERSION_NUMBER = 22;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -2172,38 +2172,94 @@ function cancelScheduledSounds() {
    whenever the page is hidden, so it is re-requested on return. */
 let screenWakeLock = null;
 
+/* When true, the screen is kept on for as long as the page is in view,
+   including the setup view. When false, it is kept on only during a
+   session (running or paused), and the phone may sleep in the setup view. */
+const KEEP_SCREEN_AWAKE_IN_SETUP_VIEW = true;
+
+/* What the status line at the foot of the setup view says about the lock.
+   It is there so that a phone that still goes to sleep can be diagnosed
+   by reading the line: either the browser lacks the feature, or it
+   refused the request (the reason it gave is appended), or the lock is
+   held and the sleep has another cause. */
+const WAKE_LOCK_STATUS_HELD        = "Screen kept awake";
+const WAKE_LOCK_STATUS_NOT_HELD    = "Screen may sleep";
+const WAKE_LOCK_STATUS_UNSUPPORTED = "Screen may sleep (not supported by this browser)";
+const WAKE_LOCK_STATUS_REFUSED     = "Screen may sleep (refused: ";
+const WAKE_LOCK_STATUS_REFUSED_END = ")";
+let screenWakeLockStatusText = WAKE_LOCK_STATUS_NOT_HELD;
+
+/**
+ * Show the version and the wake lock status at the foot of the setup view.
+ */
+function renderAppStatusLine() {
+  const STATUS_SEPARATOR = " \u00b7 ";
+  elements.appVersionLine.textContent =
+    screenWakeLockStatusText + STATUS_SEPARATOR + "Version " + APP_VERSION_NUMBER;
+}
+
+/**
+ * Record the wake lock status and redisplay the status line.
+ */
+function setScreenWakeLockStatus(statusText) {
+  screenWakeLockStatusText = statusText;
+  renderAppStatusLine();
+}
+
+/**
+ * True when the screen should be kept on at this moment.
+ */
+function isScreenWakeLockWanted() {
+  return KEEP_SCREEN_AWAKE_IN_SETUP_VIEW || isSessionActive();
+}
+
 /**
  * Ask the browser to keep the screen on. Failure (API missing, Low Power
- * Mode, page hidden) is not fatal; the timer runs regardless.
+ * Mode, page hidden) is not fatal; the timer runs regardless. It is safe
+ * to call this often: it does nothing while a lock is already held.
  */
 function acquireScreenWakeLock() {
-  if (!("wakeLock" in navigator) || screenWakeLock !== null) {
+  if (screenWakeLock !== null) {
+    return;
+  }
+  if (!("wakeLock" in navigator)) {
+    setScreenWakeLockStatus(WAKE_LOCK_STATUS_UNSUPPORTED);
     return;
   }
   navigator.wakeLock.request("screen").then(function (grantedLock) {
     screenWakeLock = grantedLock;
+    setScreenWakeLockStatus(WAKE_LOCK_STATUS_HELD);
     grantedLock.addEventListener("release", function () {
       /* Forget a lock the browser took away, so it can be re-requested. */
       if (screenWakeLock === grantedLock) {
         screenWakeLock = null;
+        setScreenWakeLockStatus(WAKE_LOCK_STATUS_NOT_HELD);
       }
     });
     /* The session may have been stopped while the request was pending. */
-    if (!isSessionActive()) {
+    if (!isScreenWakeLockWanted()) {
       releaseScreenWakeLock();
     }
-  }).catch(function () {
+  }).catch(function (requestError) {
     screenWakeLock = null;
+    const reasonText = (requestError && requestError.name) ? requestError.name : "unknown reason";
+    setScreenWakeLockStatus(
+      WAKE_LOCK_STATUS_REFUSED + reasonText + WAKE_LOCK_STATUS_REFUSED_END);
   });
 }
 
 /**
- * Let the screen sleep normally again.
+ * Let the screen sleep normally again, unless it is to be kept on in the
+ * setup view as well.
  */
 function releaseScreenWakeLock() {
+  if (isScreenWakeLockWanted()) {
+    return;
+  }
   if (screenWakeLock !== null) {
     const lockToRelease = screenWakeLock;
     screenWakeLock = null;
+    setScreenWakeLockStatus(WAKE_LOCK_STATUS_NOT_HELD);
     lockToRelease.release().catch(function () { /* already released */ });
   }
 }
@@ -2973,7 +3029,7 @@ function handleVisibilityChange() {
   } else {
     /* Back in view: the wake lock was released by Safari, so ask again,
        and bring voice recognition back if the user had it on. */
-    if (isSessionActive()) {
+    if (isScreenWakeLockWanted()) {
       acquireScreenWakeLock();
     }
     if (voice.isWanted) {
@@ -2993,7 +3049,18 @@ buildPresetChoice();
 buildSoundThemeChoice(initialSettings[SOUND_THEME_SETTING_KEY]);
 renderControls();
 renderVoiceToggle();
-elements.appVersionLine.textContent = "Version " + APP_VERSION_NUMBER;
+renderAppStatusLine();
+/* Keep the screen on from the outset, and ask again at every touch: if
+   the browser refused the first request (some browsers want a touch
+   first), or dropped the lock, the next touch restores it. */
+if (isScreenWakeLockWanted()) {
+  acquireScreenWakeLock();
+}
+document.addEventListener("pointerdown", function () {
+  if (isScreenWakeLockWanted()) {
+    acquireScreenWakeLock();
+  }
+});
 applyAudioSessionType(false);
 
 if (getSpeechRecognitionConstructor()) {
