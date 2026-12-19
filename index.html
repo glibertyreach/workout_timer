@@ -534,7 +534,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 47;
+const APP_VERSION_NUMBER = 48;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -2919,11 +2919,10 @@ const WAKE_LOCK_RETRY_INTERVAL_MS = 4000;
    by reading the line: either the browser lacks the feature, or it
    refused the request (the reason it gave is appended), or the lock is
    held and the sleep has another cause. */
-/* While the lock is held, the status is a small symbol only: a sun, for
-   a screen that stays lit. (The second character asks for the plain text
-   form of the symbol instead of a colored emoji.) Every other status is
-   spelled out, because it is something the user may need to act on. */
-const WAKE_LOCK_STATUS_HELD        = "\u2600\uFE0E";
+/* While the lock is held, nothing is shown: a screen that stays on is
+   what the user expects, so only its absence is worth reporting. Every
+   other status is spelled out, because the user may need to act on it. */
+const WAKE_LOCK_STATUS_HELD        = "";
 const WAKE_LOCK_STATUS_NOT_HELD    = "Screen may sleep";
 const WAKE_LOCK_STATUS_UNSUPPORTED = "Screen may sleep (not supported by this browser)";
 const WAKE_LOCK_STATUS_REFUSED     = "Screen may sleep (refused: ";
@@ -2934,14 +2933,12 @@ let screenWakeLockStatusText = WAKE_LOCK_STATUS_NOT_HELD;
  * Show the version and the wake lock status at the foot of the setup view.
  */
 function renderAppStatusLine() {
-  /* The symbol needs only a space before the version; a spelled-out
-     status is set off from it by a dot. */
-  const SYMBOL_SEPARATOR = " ";
-  const TEXT_SEPARATOR = " \u00b7 ";
-  const separator =
-    (screenWakeLockStatusText === WAKE_LOCK_STATUS_HELD) ? SYMBOL_SEPARATOR : TEXT_SEPARATOR;
-  elements.appVersionLine.textContent =
-    screenWakeLockStatusText + separator + "Version " + APP_VERSION_NUMBER;
+  /* A status, when there is one, is set off from the version by a dot. */
+  const STATUS_SEPARATOR = " \u00b7 ";
+  const versionText = "Version " + APP_VERSION_NUMBER;
+  elements.appVersionLine.textContent = (screenWakeLockStatusText === "")
+    ? versionText
+    : screenWakeLockStatusText + STATUS_SEPARATOR + versionText;
 }
 
 /**
