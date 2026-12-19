@@ -21,7 +21,8 @@ one file, [`index.html`](index.html).
 This is a personal project, built for one person's workouts. It is offered as
 it is, with no promise that it works on your device.
 
-- **Tested by hand** only on its owner's iPhone, in Safari.
+- **Tested by hand** only on its owner's iPhone (an iPhone Air, iOS 27.2.1),
+  in Safari.
 - **Tested automatically** only in a desktop browser engine imitating a phone.
 - **Not tested at all** on Android, on desktop browsers by hand, on iPad, or
   as a Home Screen app.
@@ -187,9 +188,8 @@ are left out so that no two sounds overlap.
 
 ### By hand
 
-Only on the owner's iPhone, in Safari, as an ordinary browser tab, with and
-without wireless earphones. The exact iPhone model and iOS version are not
-recorded here. On that phone:
+Only on the owner's phone, an iPhone Air running iOS 27.2.1, in Safari, as an
+ordinary browser tab, with and without wireless earphones. On that phone:
 
 - A complete session has been run in both sound sets and the cues heard.
 - Sound plays through earphones when they are connected.
