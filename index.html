@@ -411,7 +411,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 19;
+const APP_VERSION_NUMBER = 20;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -855,9 +855,21 @@ const VOICE_COMMAND_SOUND_THEMES = {
   "musical": SOUND_THEME_MUSICAL,
   "boxing":  SOUND_THEME_BOXING
 };
+/* Each preset can be chosen by saying its number, but only in the setup
+   view; during a session these words are ignored. This maps the spoken
+   word to the preset key it selects. A recognizer may write a spoken
+   number as a word or as a digit, so both spellings are listed. The
+   sound-alikes "to" and "too" are deliberately left out: they are too
+   common in ordinary speech. */
+const VOICE_COMMAND_PRESETS = {
+  "one": "1",
+  "1":   "1",
+  "two": "2",
+  "2":   "2"
+};
 const VOICE_COMMAND_WORDS = [
   VOICE_COMMAND_START, VOICE_COMMAND_PAUSE, VOICE_COMMAND_RESUME, VOICE_COMMAND_STOP
-].concat(Object.keys(VOICE_COMMAND_SOUND_THEMES));
+].concat(Object.keys(VOICE_COMMAND_SOUND_THEMES), Object.keys(VOICE_COMMAND_PRESETS));
 const VOICE_RECOGNITION_LANGUAGE = "en-US";
 /* Safari ends a recognition session after a few seconds of silence. This
    is the wait before a fresh session is started. */
@@ -2733,17 +2745,28 @@ function extractCommandWords(transcriptText) {
      and the accents (Unicode combining marks) are then removed. */
   const COMBINING_ACCENT_PATTERN = /[\u0300-\u036f]/g;
   const unaccentedText = transcriptText.normalize("NFD").replace(COMBINING_ACCENT_PATTERN, "");
-  const allWords = unaccentedText.toLowerCase().match(/[a-z]+/g) || [];
+  /* A word is a run of letters or a run of digits, so that "1" is found
+     but the "1" inside "10" or "one1" is not. */
+  const allWords = unaccentedText.toLowerCase().match(/[a-z]+|[0-9]+/g) || [];
   return allWords.filter(function (word) {
     return VOICE_COMMAND_WORDS.indexOf(word) !== -1;
   });
 }
 
 /**
+ * True when the word is one of the spoken preset numbers.
+ */
+function isPresetVoiceCommand(commandWord) {
+  return Object.prototype.hasOwnProperty.call(VOICE_COMMAND_PRESETS, commandWord);
+}
+
+/**
  * Carry out one recognized command word.
  */
 function executeVoiceCommand(commandWord) {
-  if (commandWord === VOICE_COMMAND_START) {
+  if (isPresetVoiceCommand(commandWord)) {
+    selectPreset(VOICE_COMMAND_PRESETS[commandWord]);
+  } else if (commandWord === VOICE_COMMAND_START) {
     performStartCommand();
   } else if (commandWord === VOICE_COMMAND_PAUSE) {
     performPauseCommand();
@@ -2788,10 +2811,19 @@ function handleRecognitionResult(recognitionEvent) {
     if (commandWords.length > alreadyHandledCount) {
       voice.handledCommandCountByResultIndex.set(resultIndex, commandWords.length);
 
+      const newestCommandWord = commandWords[commandWords.length - 1];
+      /* Presets belong to the setup view. A number heard during a session
+         is far more likely to be counting aloud than a command, so it is
+         ignored there, and it does not start the cooldown either: a real
+         command spoken right after it must still be obeyed. */
+      const isIgnoredPresetCommand =
+        isPresetVoiceCommand(newestCommandWord) && isSessionActive();
+
       const nowMs = performance.now();
-      if (nowMs - voice.lastCommandPerformanceMs >= VOICE_COMMAND_COOLDOWN_MS) {
+      if (!isIgnoredPresetCommand &&
+          nowMs - voice.lastCommandPerformanceMs >= VOICE_COMMAND_COOLDOWN_MS) {
         voice.lastCommandPerformanceMs = nowMs;
-        executeVoiceCommand(commandWords[commandWords.length - 1]);
+        executeVoiceCommand(newestCommandWord);
       }
     }
   }
