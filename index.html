@@ -524,6 +524,11 @@ const BOXING_BELL_RECORDING_LEAD_IN_SECONDS      = 0.012;
    the middle of the clip. */
 const BOXING_BELL_RECORDING_FADE_IN_SECONDS      = 0.005;
 const BOXING_BELL_RECORDING_GAIN                 = 1.0;
+/* How long the bell is allowed to ring after its last strike. The
+   recording rings for about four seconds by itself; it is damped, as if a
+   hand were laid on the bell, so that it is silent after this long. Make
+   this smaller for a drier bell, larger for a longer ring. */
+const BOXING_BELL_RING_SECONDS                   = 1.5;
 
 /* ---- Boxing sound set: the synthesized bell (fallback) ---------------- */
 /* Used only if the recording cannot be decoded by the browser, so that the
@@ -548,7 +553,8 @@ const BOXING_BELL_PARTIALS = [
   { frequencyRatio: 4.07, relativeLoudness: 1.33, relativeDecay: 0.075 }
 ];
 const BOXING_BELL_BASE_FREQUENCY_HZ      = 800;
-const BOXING_BELL_DECAY_SECONDS          = 2.5;
+/* The synthesized bell rings for as long as the recorded one is allowed to. */
+const BOXING_BELL_DECAY_SECONDS          = BOXING_BELL_RING_SECONDS;
 /* Loudness of one whole strike, shared among the partials. */
 const BOXING_BELL_STRIKE_PEAK_GAIN       = 1.0;
 /* The start of a round is one strike; the end is a rapid run of strikes. */
@@ -1629,9 +1635,19 @@ function scheduleRecordedBoxingBell(startTime, isRoundEnd) {
   gainNode.gain.linearRampToValueAtTime(
     BOXING_BELL_RECORDING_GAIN, playbackStartTime + BOXING_BELL_RECORDING_FADE_IN_SECONDS);
 
+  /* Damping. Whichever strike was wanted, the clip's LAST strike is the
+     final one heard. From that moment the loudness is drawn smoothly down
+     to silence over BOXING_BELL_RING_SECONDS, and playback then stops. */
+  const lastStrikeTime = playbackStartTime +
+    (BOXING_BELL_RECORDING_LAST_STRIKE_SECONDS - clipOffsetSeconds);
+  const silentTime = lastStrikeTime + BOXING_BELL_RING_SECONDS;
+  gainNode.gain.setValueAtTime(BOXING_BELL_RECORDING_GAIN, lastStrikeTime);
+  gainNode.gain.exponentialRampToValueAtTime(SILENT_GAIN, silentTime);
+
   bufferSource.connect(gainNode);
   gainNode.connect(audioContext.destination);
   bufferSource.start(playbackStartTime, clipOffsetSeconds);
+  bufferSource.stop(silentTime);
 
   /* Track the source until it has finished, for cancelScheduledSounds. */
   scheduledSoundSources.push(bufferSource);
