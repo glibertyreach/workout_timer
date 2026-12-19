@@ -22,10 +22,14 @@
     - Stop (button or voice) resets to the setup view.
 
   Audio cues:
-    - A tone at the start and a short tone at the end of every interval.
-    - A single click at the halfway point of each work interval.
-    - A double click shortly before the end of every rest (short or long).
-    - A triple click a little earlier before the end of a long rest.
+    - A tone at the start of every interval.
+    - A pure tone at the halfway point of each work interval.
+    - A countdown at the end of every interval (work, rest, long rest,
+      get ready): a descending major scale, G5 F5 E5 D5 C5, one note at
+      each of 5, 4, 3, 2, and 1 s before the end.
+    - A triple click 10 s before the end of a long rest.
+    - When an interval is too short for all of its cues, the less
+      important cues are dropped so that no two sounds overlap.
     - A fanfare when the session finishes.
 
   The whole app is this one file: no build step, no dependencies.
@@ -324,38 +328,65 @@ const PHASE_LABEL_TEXT = {
 };
 
 /* ---- When the click cues fire ---------------------------------------- */
-/* Fraction of a work interval at which the single click sounds. */
+/* Fraction of a work interval at which the midpoint tone sounds. */
 const WORK_MIDPOINT_FRACTION = 0.5;
-/* The double click sounds this long before the end of any rest. */
-const REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS = 3;
+/* End-of-interval countdown, used by every kind of interval: a major
+   scale descending to its fundamental, in the octave above middle C.
+   leadSeconds is "seconds before the interval ends" at which the note
+   starts; frequencyHz is its pitch in equal temperament (A4 = 440 Hz). */
+const INTERVAL_ENDING_COUNTDOWN_NOTES = [
+  { leadSeconds: 5, frequencyHz: 783.99 },   /* G5 */
+  { leadSeconds: 4, frequencyHz: 698.46 },   /* F5 */
+  { leadSeconds: 3, frequencyHz: 659.25 },   /* E5 */
+  { leadSeconds: 2, frequencyHz: 587.33 },   /* D5 */
+  { leadSeconds: 1, frequencyHz: 523.25 }    /* C5, the fundamental */
+];
+const COUNTDOWN_NOTE_DURATION_SECONDS = 0.18;
+const COUNTDOWN_NOTE_WAVEFORM = "square";
+const COUNTDOWN_NOTE_PEAK_GAIN = 0.9;
 /* The triple click sounds this long before the end of a long rest. */
 const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
 
+/* ---- Resolving collisions between cues ------------------------------- */
+/* In a short interval two cues can fall on the same moment (for example
+   the midpoint of a 10 s work interval is also its 5-seconds-left mark).
+   Two cues of one interval must be separated by at least this much
+   silence; otherwise the less important one is dropped. */
+const MINIMUM_GAP_BETWEEN_CUES_SECONDS = 0.04;
+/* Importance of each kind of cue. A SMALLER number is MORE important and
+   wins a collision. */
+const CUE_PRIORITY_START_TONE             = 1;
+const CUE_PRIORITY_COUNTDOWN_NOTE         = 2;
+const CUE_PRIORITY_LONG_REST_TRIPLE_CLICK = 3;
+const CUE_PRIORITY_MIDPOINT_TONE          = 4;
+
 /* ---- Tone shapes ------------------------------------------------------ */
 /* Start tones: work is high, rests are lower, so the ear can tell them
-   apart. End tones are short and are timed to FINISH exactly at the end of
-   the interval, so they do not collide with the next interval's start tone. */
+   apart. There is no separate end tone: the last countdown note leads
+   into the next interval's start tone. */
 const WORK_START_TONE_FREQUENCY_HZ      = 880;
 const REST_START_TONE_FREQUENCY_HZ      = 440;
 const LONG_REST_START_TONE_FREQUENCY_HZ = 330;
 const GET_READY_START_TONE_FREQUENCY_HZ = 587;
 const START_TONE_DURATION_SECONDS       = 0.45;
 
-const WORK_END_TONE_FREQUENCY_HZ        = 1175;
-const REST_END_TONE_FREQUENCY_HZ        = 659;
-const END_TONE_DURATION_SECONDS         = 0.10;
+/* Midpoint tone: a pure (sine) tone at concert pitch A = 440 Hz. Its soft
+   timbre sets it apart from the buzzy square-wave start tones and countdown notes. */
+const MIDPOINT_TONE_FREQUENCY_HZ        = 440;
+const MIDPOINT_TONE_DURATION_SECONDS    = 0.30;
+const MIDPOINT_TONE_WAVEFORM            = "sine";
+const MIDPOINT_TONE_PEAK_GAIN           = 1.0;
 
-/* Clicks: very short, bright bursts. A multi-click is the same click
+/* Clicks: very short, bright bursts. The triple click is the same click
    repeated at a fixed spacing. */
 const CLICK_FREQUENCY_HZ                = 1800;
 const CLICK_DURATION_SECONDS            = 0.03;
 const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
-const SINGLE_CLICK_COUNT                = 1;
-const DOUBLE_CLICK_COUNT                = 2;
 const TRIPLE_CLICK_COUNT                = 3;
 
-/* Finish fanfare: three rising notes (C5, E5, G5), the last one held. */
-const FINISH_FANFARE_FREQUENCIES_HZ     = [523, 659, 784];
+/* Finish fanfare: three rising notes (C6, E6, G6), the last one held. It
+   sits an octave above the countdown scale so the two cannot be confused. */
+const FINISH_FANFARE_FREQUENCIES_HZ     = [1046.50, 1318.51, 1567.98];
 const FINISH_FANFARE_NOTE_SPACING_SECONDS = 0.22;
 const FINISH_FANFARE_NOTE_DURATION_SECONDS = 0.20;
 const FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS = 0.80;
@@ -392,11 +423,16 @@ const SUSPENSION_GAP_THRESHOLD_MS = 1000;
 const TIME_COMPARISON_EPSILON_SECONDS = 0.0005;
 
 /* ---- Voice control ---------------------------------------------------- */
-/* The only three words that are recognized. Everything else is ignored. */
-const VOICE_COMMAND_START = "start";
-const VOICE_COMMAND_PAUSE = "pause";
-const VOICE_COMMAND_STOP  = "stop";
-const VOICE_COMMAND_WORDS = [VOICE_COMMAND_START, VOICE_COMMAND_PAUSE, VOICE_COMMAND_STOP];
+/* The only words that are recognized. Everything else is ignored.
+   "resume" continues a paused session; "start" does that too, and also
+   begins a new session. */
+const VOICE_COMMAND_START  = "start";
+const VOICE_COMMAND_PAUSE  = "pause";
+const VOICE_COMMAND_RESUME = "resume";
+const VOICE_COMMAND_STOP   = "stop";
+const VOICE_COMMAND_WORDS = [
+  VOICE_COMMAND_START, VOICE_COMMAND_PAUSE, VOICE_COMMAND_RESUME, VOICE_COMMAND_STOP
+];
 const VOICE_RECOGNITION_LANGUAGE = "en-US";
 /* Safari ends a recognition session after a few seconds of silence. This
    is the wait before a fresh session is started. */
@@ -429,10 +465,8 @@ const SOUND_GET_READY_START = "getReadyStart";
 const SOUND_WORK_START      = "workStart";
 const SOUND_REST_START      = "restStart";
 const SOUND_LONG_REST_START = "longRestStart";
-const SOUND_WORK_END        = "workEnd";
-const SOUND_REST_END        = "restEnd";
-const SOUND_SINGLE_CLICK    = "singleClick";
-const SOUND_DOUBLE_CLICK    = "doubleClick";
+const SOUND_MIDPOINT_TONE   = "midpointTone";
+const SOUND_COUNTDOWN_NOTE  = "countdownNote";
 const SOUND_TRIPLE_CLICK    = "tripleClick";
 const SOUND_SESSION_FINISH  = "sessionFinish";
 
@@ -529,49 +563,144 @@ function computeSessionLengthSeconds(schedule) {
 }
 
 /**
- * Build the list of sound cues for a schedule, sorted by time.
- * Each cue is { timeSeconds, soundName }, where timeSeconds is the moment
- * on the timeline at which the sound STARTS.
+ * How long a named sound lasts, from its first instant to its last.
+ * Used to decide whether two cues would overlap.
  */
-function buildCueList(schedule) {
-  const cues = [];
+function computeSoundSpanSeconds(soundName) {
+  /* A run of N clicks lasts (N - 1) spacings plus one click. */
+  function computeClickRunSpanSeconds(clickCount) {
+    return (clickCount - 1) * CLICK_REPEAT_SPACING_SECONDS + CLICK_DURATION_SECONDS;
+  }
 
-  /* Add a cue that sounds leadSeconds before the end of a phase, but only
-     if the phase is long enough for that moment to lie strictly inside it
-     (otherwise it would collide with, or precede, the start tone). */
-  function appendCueBeforePhaseEnd(phase, leadSeconds, soundName) {
-    if (phase.durationSeconds > leadSeconds) {
-      cues.push({ timeSeconds: phase.endSeconds - leadSeconds, soundName: soundName });
+  switch (soundName) {
+    case SOUND_GET_READY_START:
+    case SOUND_WORK_START:
+    case SOUND_REST_START:
+    case SOUND_LONG_REST_START:
+      return START_TONE_DURATION_SECONDS;
+    case SOUND_COUNTDOWN_NOTE:
+      return COUNTDOWN_NOTE_DURATION_SECONDS;
+    case SOUND_MIDPOINT_TONE:
+      return MIDPOINT_TONE_DURATION_SECONDS;
+    case SOUND_TRIPLE_CLICK:
+      return computeClickRunSpanSeconds(TRIPLE_CLICK_COUNT);
+    case SOUND_SESSION_FINISH:
+      return (FINISH_FANFARE_FREQUENCIES_HZ.length - 1) * FINISH_FANFARE_NOTE_SPACING_SECONDS +
+             FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Build the sound cues for ONE phase, with collisions resolved.
+ *
+ * Every cue the phase would ideally have is first listed as a candidate.
+ * The candidates are then considered from most to least important, and a
+ * candidate is kept only if it leaves at least
+ * MINIMUM_GAP_BETWEEN_CUES_SECONDS of silence between itself and every cue
+ * already kept. The result: however short the phase, no two of its sounds
+ * overlap, and the sounds that survive are the most important ones.
+ *
+ * Each returned cue is { timeSeconds, soundName, frequencyHz }, where
+ * timeSeconds is the moment on the session timeline at which the sound
+ * STARTS. frequencyHz is set only for countdown notes, whose pitch varies
+ * from note to note; for every other sound it is undefined.
+ */
+function buildCuesForPhase(phase) {
+  const candidates = [];
+
+  /* Add a candidate that starts at an absolute time on the timeline. */
+  function addCandidateAtTime(timeSeconds, soundName, priority, frequencyHz) {
+    candidates.push({
+      timeSeconds: timeSeconds,
+      endSeconds: timeSeconds + computeSoundSpanSeconds(soundName),
+      soundName: soundName,
+      priority: priority,
+      frequencyHz: frequencyHz
+    });
+  }
+
+  /* Add a candidate that starts leadSeconds before the phase ends. It is
+     left out when the phase is not even that long. */
+  function addCandidateBeforePhaseEnd(leadSeconds, soundName, priority, frequencyHz) {
+    if (phase.durationSeconds >= leadSeconds) {
+      addCandidateAtTime(phase.endSeconds - leadSeconds, soundName, priority, frequencyHz);
     }
   }
 
-  for (const phase of schedule) {
-    if (phase.kind === PHASE_GET_READY) {
-      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_GET_READY_START });
-      /* The get-ready countdown is treated like a rest: it gets the same
-         "about to end" double click, and the rest-style end tone. */
-      appendCueBeforePhaseEnd(phase, REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS, SOUND_DOUBLE_CLICK);
-      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_REST_END);
+  /* Which start tone this kind of phase uses. */
+  const START_SOUND_BY_PHASE_KIND = {
+    [PHASE_GET_READY]: SOUND_GET_READY_START,
+    [PHASE_WORK]:      SOUND_WORK_START,
+    [PHASE_REST]:      SOUND_REST_START,
+    [PHASE_LONG_REST]: SOUND_LONG_REST_START
+  };
 
-    } else if (phase.kind === PHASE_WORK) {
-      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_WORK_START });
-      cues.push({
-        timeSeconds: phase.startSeconds + phase.durationSeconds * WORK_MIDPOINT_FRACTION,
-        soundName: SOUND_SINGLE_CLICK
-      });
-      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_WORK_END);
+  /* Start tone, at the first instant of the phase. */
+  addCandidateAtTime(phase.startSeconds, START_SOUND_BY_PHASE_KIND[phase.kind],
+                     CUE_PRIORITY_START_TONE);
 
-    } else if (phase.kind === PHASE_REST) {
-      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_REST_START });
-      appendCueBeforePhaseEnd(phase, REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS, SOUND_DOUBLE_CLICK);
-      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_REST_END);
+  /* End-of-interval countdown: the descending scale, one note per second. */
+  for (const countdownNote of INTERVAL_ENDING_COUNTDOWN_NOTES) {
+    addCandidateBeforePhaseEnd(countdownNote.leadSeconds, SOUND_COUNTDOWN_NOTE,
+                               CUE_PRIORITY_COUNTDOWN_NOTE, countdownNote.frequencyHz);
+  }
 
-    } else if (phase.kind === PHASE_LONG_REST) {
-      cues.push({ timeSeconds: phase.startSeconds, soundName: SOUND_LONG_REST_START });
-      appendCueBeforePhaseEnd(phase, LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS, SOUND_TRIPLE_CLICK);
-      appendCueBeforePhaseEnd(phase, REST_ENDING_DOUBLE_CLICK_LEAD_SECONDS, SOUND_DOUBLE_CLICK);
-      appendCueBeforePhaseEnd(phase, END_TONE_DURATION_SECONDS, SOUND_REST_END);
+  /* Long rests only: an earlier triple click. */
+  if (phase.kind === PHASE_LONG_REST) {
+    addCandidateBeforePhaseEnd(LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS,
+                               SOUND_TRIPLE_CLICK, CUE_PRIORITY_LONG_REST_TRIPLE_CLICK);
+  }
+
+  /* Work intervals only: the midpoint tone. */
+  if (phase.kind === PHASE_WORK) {
+    addCandidateAtTime(phase.startSeconds + phase.durationSeconds * WORK_MIDPOINT_FRACTION,
+                       SOUND_MIDPOINT_TONE, CUE_PRIORITY_MIDPOINT_TONE);
+  }
+
+  /* Most important first. Array.prototype.sort is stable, so candidates of
+     equal priority keep the order in which they were added. */
+  candidates.sort(function (firstCandidate, secondCandidate) {
+    return firstCandidate.priority - secondCandidate.priority;
+  });
+
+  /* True when two cues are separated by at least the minimum gap. */
+  function areClearOfEachOther(firstCue, secondCue) {
+    const gapTolerance = MINIMUM_GAP_BETWEEN_CUES_SECONDS - TIME_COMPARISON_EPSILON_SECONDS;
+    return firstCue.timeSeconds - secondCue.endSeconds >= gapTolerance ||
+           secondCue.timeSeconds - firstCue.endSeconds >= gapTolerance;
+  }
+
+  const keptCues = [];
+  for (const candidate of candidates) {
+    const isClearOfAllKeptCues = keptCues.every(function (keptCue) {
+      return areClearOfEachOther(candidate, keptCue);
+    });
+    if (isClearOfAllKeptCues) {
+      keptCues.push(candidate);
     }
+  }
+
+  return keptCues.map(function (keptCue) {
+    return {
+      timeSeconds: keptCue.timeSeconds,
+      soundName: keptCue.soundName,
+      frequencyHz: keptCue.frequencyHz
+    };
+  });
+}
+
+/**
+ * Build the list of sound cues for a whole schedule, sorted by time.
+ * Each cue is { timeSeconds, soundName, frequencyHz }.
+ *
+ * Collisions are resolved within each phase (see buildCuesForPhase).
+ */
+function buildCueList(schedule) {
+  let cues = [];
+  for (const phase of schedule) {
+    cues = cues.concat(buildCuesForPhase(phase));
   }
 
   /* The fanfare starts at the very end of the timeline. */
@@ -888,11 +1017,19 @@ function scheduleStartTone(startTime, frequencyHz) {
 }
 
 /**
- * Schedule an end tone of the given pitch.
+ * Schedule one note of the end-of-interval countdown scale.
  */
-function scheduleEndTone(startTime, frequencyHz) {
-  scheduleBeep(startTime, frequencyHz, END_TONE_DURATION_SECONDS,
-               TONE_WAVEFORM, TONE_PEAK_GAIN);
+function scheduleCountdownNote(startTime, frequencyHz) {
+  scheduleBeep(startTime, frequencyHz, COUNTDOWN_NOTE_DURATION_SECONDS,
+               COUNTDOWN_NOTE_WAVEFORM, COUNTDOWN_NOTE_PEAK_GAIN);
+}
+
+/**
+ * Schedule the pure midpoint tone of a work interval.
+ */
+function scheduleMidpointTone(startTime) {
+  scheduleBeep(startTime, MIDPOINT_TONE_FREQUENCY_HZ, MIDPOINT_TONE_DURATION_SECONDS,
+               MIDPOINT_TONE_WAVEFORM, MIDPOINT_TONE_PEAK_GAIN);
 }
 
 /**
@@ -911,9 +1048,10 @@ function scheduleFinishFanfare(startTime) {
 
 /**
  * Schedule the named sound to begin at the given AudioContext time.
- * Does nothing if audio is unavailable.
+ * frequencyHz is needed only for SOUND_COUNTDOWN_NOTE, the one sound whose
+ * pitch is not fixed. Does nothing if audio is unavailable.
  */
-function scheduleSound(soundName, startTime) {
+function scheduleSound(soundName, startTime, frequencyHz) {
   if (audioContext === null) {
     return;
   }
@@ -922,10 +1060,8 @@ function scheduleSound(soundName, startTime) {
     case SOUND_WORK_START:      scheduleStartTone(startTime, WORK_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_REST_START:      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_LONG_REST_START: scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ); break;
-    case SOUND_WORK_END:        scheduleEndTone(startTime, WORK_END_TONE_FREQUENCY_HZ);          break;
-    case SOUND_REST_END:        scheduleEndTone(startTime, REST_END_TONE_FREQUENCY_HZ);          break;
-    case SOUND_SINGLE_CLICK:    scheduleClicks(startTime, SINGLE_CLICK_COUNT);                   break;
-    case SOUND_DOUBLE_CLICK:    scheduleClicks(startTime, DOUBLE_CLICK_COUNT);                   break;
+    case SOUND_MIDPOINT_TONE:   scheduleMidpointTone(startTime);                                 break;
+    case SOUND_COUNTDOWN_NOTE:  scheduleCountdownNote(startTime, frequencyHz);                   break;
     case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
     case SOUND_SESSION_FINISH:  scheduleFinishFanfare(startTime);                                break;
     default: break;
@@ -1068,7 +1204,8 @@ function scheduleUpcomingCues(elapsedSeconds) {
     if (audioContext !== null) {
       /* Translate "seconds from now" into the audio clock's time base. */
       scheduleSound(cue.soundName,
-                    audioContext.currentTime + Math.max(0, secondsUntilCue));
+                    audioContext.currentTime + Math.max(0, secondsUntilCue),
+                    cue.frequencyHz);
     }
   }
 }
@@ -1314,7 +1451,7 @@ function renderControls() {
 
 
 /* ====================================================================== */
-/* 8. COMMANDS: the three actions, shared by buttons and voice            */
+/* 8. COMMANDS: the actions shared by the buttons and the voice control  */
 /* ====================================================================== */
 
 /**
@@ -1334,6 +1471,14 @@ function performStartCommand() {
  */
 function performPauseCommand() {
   pauseSession();
+}
+
+/**
+ * "Resume" spoken aloud: continue a paused session. Unlike "start", it
+ * never begins a new session, so it does nothing unless paused.
+ */
+function performResumeCommand() {
+  resumeSession();
 }
 
 /**
@@ -1391,7 +1536,8 @@ const voice = {
 };
 
 const VOICE_LISTENING_MESSAGE =
-  "Voice control is on. Say \u201cstart\u201d, \u201cpause\u201d, or \u201cstop\u201d.";
+  "Voice control is on. Say \u201cstart\u201d, \u201cpause\u201d, " +
+  "\u201cresume\u201d, or \u201cstop\u201d.";
 
 /**
  * The browser's speech recognition constructor, or undefined if absent.
@@ -1473,7 +1619,12 @@ function discardRecognizer() {
  * Only whole words count: "restart" does not contain the command "start".
  */
 function extractCommandWords(transcriptText) {
-  const allWords = transcriptText.toLowerCase().match(/[a-z]+/g) || [];
+  /* Strip accents first: a recognizer may write "resume" as the noun
+     "r\u00e9sum\u00e9". Decomposing (NFD) separates each accent from its letter,
+     and the accents (Unicode combining marks) are then removed. */
+  const COMBINING_ACCENT_PATTERN = /[\u0300-\u036f]/g;
+  const unaccentedText = transcriptText.normalize("NFD").replace(COMBINING_ACCENT_PATTERN, "");
+  const allWords = unaccentedText.toLowerCase().match(/[a-z]+/g) || [];
   return allWords.filter(function (word) {
     return VOICE_COMMAND_WORDS.indexOf(word) !== -1;
   });
@@ -1487,6 +1638,8 @@ function executeVoiceCommand(commandWord) {
     performStartCommand();
   } else if (commandWord === VOICE_COMMAND_PAUSE) {
     performPauseCommand();
+  } else if (commandWord === VOICE_COMMAND_RESUME) {
+    performResumeCommand();
   } else if (commandWord === VOICE_COMMAND_STOP) {
     performStopCommand();
   }
