@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 37;
+const APP_VERSION_NUMBER = 38;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -903,15 +903,20 @@ const DEFAULT_COUNTDOWN_CHORD_STYLE = {
   totalPeakGain: COUNTDOWN_CHORD_TOTAL_PEAK_GAIN,
   strumStaggerSeconds: 0
 };
+/* A strummed classical guitar. A plucked chord dies away instead of
+   holding, so it is set louder than the plain chord. It was tried under
+   the horn melody of the nocturne and set aside in favor of the plain
+   sustained chord; it is kept here so that it can be tried again. */
+const STRUMMED_GUITAR_CHORD_STYLE = {
+  instrumentVoice: INSTRUMENT_VOICE_CLASSICAL_GUITAR,
+  totalPeakGain: 0.85,
+  strumStaggerSeconds: 0.014
+};
+/* No progression has a chord style of its own at present, so all use the
+   default. To put the guitar back under the nocturne, add the line
+       [COUNTDOWN_PROGRESSION_NOCTURNE]: STRUMMED_GUITAR_CHORD_STYLE
+   between the braces. */
 const COUNTDOWN_CHORD_STYLES = {
-  /* A strummed classical guitar under the horn. A plucked chord dies away
-     instead of holding, so it is set louder than the plain chord was. To
-     return to the plain sustained chord, remove this entry. */
-  [COUNTDOWN_PROGRESSION_NOCTURNE]: {
-    instrumentVoice: INSTRUMENT_VOICE_CLASSICAL_GUITAR,
-    totalPeakGain: 0.85,
-    strumStaggerSeconds: 0.014
-  }
 };
 const ACTIVE_COUNTDOWN_CHORD_STYLE =
   COUNTDOWN_CHORD_STYLES[ACTIVE_COUNTDOWN_PROGRESSION_KEY] || DEFAULT_COUNTDOWN_CHORD_STYLE;
