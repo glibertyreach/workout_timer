@@ -34,10 +34,12 @@
     - A tone at the start of every interval.
     - The wooden clapper at the halfway point of each work interval of
       20 s or longer.
-    - A countdown at the end of every interval (work, rest, long rest,
-      get ready): a five-chord progression, one chord at each of 5, 4,
-      3, 2, and 1 s before the end. Several progressions are kept in
-      COUNTDOWN_PROGRESSIONS; ACTIVE_COUNTDOWN_PROGRESSION_KEY picks one.
+    - A countdown at the end of every work interval: a five-chord
+      progression, one chord at each of 5, 4, 3, 2, and 1 s before the
+      end. Several progressions are kept in COUNTDOWN_PROGRESSIONS;
+      ACTIVE_COUNTDOWN_PROGRESSION_KEY picks one.
+    - The clapper 5 s before the end of every other interval (rest, long
+      rest, get ready), as the warning that work is about to begin.
     - A triple click 10 s before the end of a long rest.
     - When an interval is too short for all of its cues, the less
       important cues are dropped so that no two sounds overlap.
@@ -409,7 +411,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 18;
+const APP_VERSION_NUMBER = 19;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -508,6 +510,26 @@ const MIDPOINT_CLAPPER_MINIMUM_WORK_SECONDS = 20;
                     Each is { offsetSeconds, frequencyHz, durationSeconds },
                     where offsetSeconds counts from the start of the chord. */
 const COUNTDOWN_PROGRESSION_NOCTURNE      = "nocturne";
+
+/* The long-short rhythm of the "nocturne" melody within one chord (one
+   second): a long note on the beat, then a short pickup note that leads
+   into the next chord. Two thirds / one third is a swung, triplet feel. */
+const MELODY_LONG_NOTE_DURATION_SECONDS  = 0.58;
+const MELODY_SHORT_NOTE_OFFSET_SECONDS   = 0.667;
+const MELODY_SHORT_NOTE_DURATION_SECONDS = 0.28;
+
+/**
+ * Build the two melody notes of one chord in the long-short rhythm.
+ */
+function buildLongShortMelody(longNoteFrequencyHz, shortNoteFrequencyHz) {
+  return [
+    { offsetSeconds: 0.0, frequencyHz: longNoteFrequencyHz,
+      durationSeconds: MELODY_LONG_NOTE_DURATION_SECONDS },
+    { offsetSeconds: MELODY_SHORT_NOTE_OFFSET_SECONDS, frequencyHz: shortNoteFrequencyHz,
+      durationSeconds: MELODY_SHORT_NOTE_DURATION_SECONDS }
+  ];
+}
+
 const COUNTDOWN_PROGRESSION_CADENCE       = "cadence";
 const COUNTDOWN_PROGRESSION_BALLAD        = "ballad";
 const COUNTDOWN_PROGRESSION_ALTERED_JAZZ  = "alteredJazz";
@@ -523,25 +545,27 @@ const COUNTDOWN_PROGRESSIONS = {
      semitone under its third (E flat), so the arrival is settled without
      being sweet.
 
-     The melody is one long, soft note per chord, at the top of the chord
-     rather than above it. It only sinks: C, B flat, A flat (held across
-     two chords, where it becomes the flat ninth), then down a semitone to
-     G, the fifth of the final chord. It avoids the leading tone B and a
-     final C, which is what made the "cadence" melody sound neat. */
+     The melody is soft and stays inside a minor third, moving only by
+     step or not at all: G G | G Ab | Bb Ab | Ab Ab | G. Each of the first
+     four chords carries the same long-short rhythm (a long note on the
+     beat and a short pickup before the next chord); the last note is
+     held. It hovers on G, leans up through A flat to B flat, hangs on
+     A flat (the flat ninth) over the tension chord, and settles back a
+     semitone onto G, the fifth of the final chord. */
   [COUNTDOWN_PROGRESSION_NOCTURNE]: [
-    /* Abmaj7:        Ab2 | G3 C4 Eb4        melody: C5 */
+    /* Abmaj7:        Ab2 | G3 C4 Eb4        melody: G4, G4 */
     { leadSeconds: 5, frequenciesHz: [103.83, 196.00, 261.63, 311.13],
-      melody: [{ offsetSeconds: 0.0, frequencyHz: 523.25, durationSeconds: 0.85 }] },
-    /* Fm9:           F2 | Ab3 Eb4 G4        melody: Bb4 */
+      melody: buildLongShortMelody(392.00, 392.00) },
+    /* Fm9:           F2 | Ab3 Eb4 G4        melody: G4, Ab4 */
     { leadSeconds: 4, frequenciesHz: [87.31, 207.65, 311.13, 392.00],
-      melody: [{ offsetSeconds: 0.0, frequencyHz: 466.16, durationSeconds: 0.85 }] },
-    /* Dm7(b5):       D3 | Ab3 C4 F4         melody: Ab4 */
+      melody: buildLongShortMelody(392.00, 415.30) },
+    /* Dm7(b5):       D3 | Ab3 C4 F4         melody: Bb4, Ab4 */
     { leadSeconds: 3, frequenciesHz: [146.83, 207.65, 261.63, 349.23],
-      melody: [{ offsetSeconds: 0.0, frequencyHz: 415.30, durationSeconds: 0.85 }] },
-    /* G7(b9, b13):   G2 | F3 B3 Eb4 Ab4     melody: Ab4   (the tension) */
+      melody: buildLongShortMelody(466.16, 415.30) },
+    /* G7(b9, b13):   G2 | F3 B3 Eb4 Ab4     melody: Ab4, Ab4   (the tension) */
     { leadSeconds: 2, frequenciesHz: [98.00, 174.61, 246.94, 311.13, 415.30],
-      melody: [{ offsetSeconds: 0.0, frequencyHz: 415.30, durationSeconds: 0.85 }] },
-    /* Cm(add9):      C3 | G3 D4 Eb4 G4      melody: G4    (the resolution) */
+      melody: buildLongShortMelody(415.30, 415.30) },
+    /* Cm(add9):      C3 | G3 D4 Eb4 G4      melody: G4, held   (the resolution) */
     { leadSeconds: 1, frequenciesHz: [130.81, 196.00, 293.66, 311.13, 392.00],
       melody: [{ offsetSeconds: 0.0, frequencyHz: 392.00, durationSeconds: 0.85 }] }
   ],
@@ -648,12 +672,16 @@ const DEFAULT_COUNTDOWN_MELODY_STYLE =
   { waveform: "triangle", peakGain: 0.4, releaseSeconds: 0.10 };
 const COUNTDOWN_MELODY_STYLES = {
   /* Soft and well under the chords, so the tune is felt more than heard. */
-  [COUNTDOWN_PROGRESSION_NOCTURNE]: { waveform: "sine", peakGain: 0.16, releaseSeconds: 0.30 }
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: { waveform: "sine", peakGain: 0.16, releaseSeconds: 0.12 }
 };
 const ACTIVE_COUNTDOWN_MELODY_STYLE =
   COUNTDOWN_MELODY_STYLES[ACTIVE_COUNTDOWN_PROGRESSION_KEY] || DEFAULT_COUNTDOWN_MELODY_STYLE;
 /* The triple click sounds this long before the end of a long rest. */
 const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
+/* Musical set: the clapper sounds this many seconds before the end of a
+   rest, a long rest and the get-ready countdown, to warn that work is
+   about to begin. */
+const MUSICAL_WORK_APPROACHING_CLAPPER_LEAD_SECONDS = 5;
 
 /* ---- Resolving collisions between cues ------------------------------- */
 /* In a short interval two cues can fall on the same moment (for example
@@ -1060,10 +1088,18 @@ function buildCuesForPhase(phase, soundTheme) {
     addCandidateAtTime(phase.startSeconds, START_SOUND_BY_PHASE_KIND[phase.kind],
                        CUE_PRIORITY_START_TONE);
 
-    /* End-of-interval countdown: the chord progression, one chord per second. */
-    for (const countdownChord of COUNTDOWN_PROGRESSIONS[ACTIVE_COUNTDOWN_PROGRESSION_KEY]) {
-      addCandidateBeforePhaseEnd(countdownChord.leadSeconds, SOUND_COUNTDOWN_CHORD,
-                                 CUE_PRIORITY_COUNTDOWN_CHORD, countdownChord);
+    if (phase.kind === PHASE_WORK) {
+      /* End of a work interval: the chord progression, one chord per
+         second. */
+      for (const countdownChord of COUNTDOWN_PROGRESSIONS[ACTIVE_COUNTDOWN_PROGRESSION_KEY]) {
+        addCandidateBeforePhaseEnd(countdownChord.leadSeconds, SOUND_COUNTDOWN_CHORD,
+                                   CUE_PRIORITY_COUNTDOWN_CHORD, countdownChord);
+      }
+    } else {
+      /* End of every other interval: only the clapper, as the warning
+         that work is about to begin. */
+      addCandidateBeforePhaseEnd(MUSICAL_WORK_APPROACHING_CLAPPER_LEAD_SECONDS,
+                                 SOUND_CLAPPER, CUE_PRIORITY_COUNTDOWN_CHORD);
     }
 
     /* Long rests only: an earlier triple click. */
