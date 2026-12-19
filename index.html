@@ -32,7 +32,8 @@
 
   Musical set:
     - A tone at the start of every interval.
-    - A pure tone at the halfway point of each work interval.
+    - The wooden clapper at the halfway point of each work interval of
+      20 s or longer.
     - A countdown at the end of every interval (work, rest, long rest,
       get ready): a five-chord progression, one chord at each of 5, 4,
       3, 2, and 1 s before the end. Several progressions are kept in
@@ -423,8 +424,11 @@ const PHASE_LABEL_TEXT = {
 };
 
 /* ---- When the click cues fire ---------------------------------------- */
-/* Fraction of a work interval at which the midpoint tone sounds. */
+/* Musical set: the clapper sounds at this fraction of a work interval... */
 const WORK_MIDPOINT_FRACTION = 0.5;
+/* ...but only when the work interval is at least this long. A shorter
+   interval has no halfway cue. */
+const MIDPOINT_CLAPPER_MINIMUM_WORK_SECONDS = 20;
 /* End-of-interval countdown, used by every kind of interval: a progression
    of five chords, one per second. Several progressions are kept here so
    that an earlier one can be brought back by changing one constant.
@@ -500,7 +504,7 @@ const MINIMUM_GAP_BETWEEN_CUES_SECONDS = 0.04;
 const CUE_PRIORITY_START_TONE             = 1;
 const CUE_PRIORITY_COUNTDOWN_CHORD         = 2;
 const CUE_PRIORITY_LONG_REST_TRIPLE_CLICK = 3;
-const CUE_PRIORITY_MIDPOINT_TONE          = 4;
+const CUE_PRIORITY_MIDPOINT_CLAPPER          = 4;
 
 /* ---- Boxing sound set: when the cues fire ----------------------------- */
 /* Boxing timekeepers warn of the end of a round, and of the end of a rest,
@@ -566,14 +570,14 @@ const BOXING_BELL_STRIKE_SPACING_SECONDS   = 0.24;
    another sound may overlap the tail.) */
 const BOXING_BELL_STRIKE_COLLISION_SPAN_SECONDS = 0.30;
 
-/* ---- Boxing sound set: the clapper ------------------------------------ */
+/* ---- The clapper (both sound sets) ------------------------------------ */
 /* A dry wooden knock, like a drumstick on the rim of a snare drum: two
    short sine partials that die away almost at once. */
-const BOXING_CLAPPER_PARTIAL_FREQUENCIES_HZ = [455, 1667];
-const BOXING_CLAPPER_DECAY_SECONDS          = 0.07;
-const BOXING_CLAPPER_KNOCK_PEAK_GAIN        = 1.0;
-const BOXING_CLAPPER_KNOCK_COUNT            = 3;
-const BOXING_CLAPPER_KNOCK_SPACING_SECONDS  = 0.20;
+const CLAPPER_PARTIAL_FREQUENCIES_HZ = [455, 1667];
+const CLAPPER_DECAY_SECONDS          = 0.07;
+const CLAPPER_KNOCK_PEAK_GAIN        = 1.0;
+const CLAPPER_KNOCK_COUNT            = 3;
+const CLAPPER_KNOCK_SPACING_SECONDS  = 0.20;
 
 /* ---- Boxing sound set: the rest-ending buzzer ------------------------- */
 /* A harsh, low buzz. Two sawtooth waves a few hertz apart beat against
@@ -599,13 +603,6 @@ const REST_START_TONE_FREQUENCY_HZ      = 440;
 const LONG_REST_START_TONE_FREQUENCY_HZ = 330;
 const GET_READY_START_TONE_FREQUENCY_HZ = 587;
 const START_TONE_DURATION_SECONDS       = 0.45;
-
-/* Midpoint tone: a pure (sine) tone at concert pitch A = 440 Hz. Its soft
-   timbre sets it apart from the buzzy square-wave start tones. */
-const MIDPOINT_TONE_FREQUENCY_HZ        = 440;
-const MIDPOINT_TONE_DURATION_SECONDS    = 0.30;
-const MIDPOINT_TONE_WAVEFORM            = "sine";
-const MIDPOINT_TONE_PEAK_GAIN           = 1.0;
 
 /* Clicks: very short, bright bursts. The triple click is the same click
    repeated at a fixed spacing. */
@@ -706,13 +703,12 @@ const SOUND_GET_READY_START = "getReadyStart";
 const SOUND_WORK_START      = "workStart";
 const SOUND_REST_START      = "restStart";
 const SOUND_LONG_REST_START = "longRestStart";
-const SOUND_MIDPOINT_TONE   = "midpointTone";
 const SOUND_COUNTDOWN_CHORD = "countdownChord";
 const SOUND_TRIPLE_CLICK    = "tripleClick";
 const SOUND_SESSION_FINISH  = "sessionFinish";
 const SOUND_BOXING_ROUND_START_BELL    = "boxingRoundStartBell";
 const SOUND_BOXING_ROUND_END_BELL      = "boxingRoundEndBell";
-const SOUND_BOXING_ROUND_ENDING_CLAPPER = "boxingRoundEndingClapper";
+const SOUND_CLAPPER                    = "clapper";
 const SOUND_BOXING_REST_ENDING_BUZZER  = "boxingRestEndingBuzzer";
 
 
@@ -825,8 +821,6 @@ function computeSoundSpanSeconds(soundName) {
       return START_TONE_DURATION_SECONDS;
     case SOUND_COUNTDOWN_CHORD:
       return COUNTDOWN_CHORD_DURATION_SECONDS;
-    case SOUND_MIDPOINT_TONE:
-      return MIDPOINT_TONE_DURATION_SECONDS;
     case SOUND_TRIPLE_CLICK:
       return computeRunSpanSeconds(TRIPLE_CLICK_COUNT, CLICK_REPEAT_SPACING_SECONDS,
                                    CLICK_DURATION_SECONDS);
@@ -840,10 +834,10 @@ function computeSoundSpanSeconds(soundName) {
       return computeRunSpanSeconds(BOXING_BELL_ROUND_END_STRIKE_COUNT,
                                    BOXING_BELL_STRIKE_SPACING_SECONDS,
                                    BOXING_BELL_STRIKE_COLLISION_SPAN_SECONDS);
-    case SOUND_BOXING_ROUND_ENDING_CLAPPER:
-      return computeRunSpanSeconds(BOXING_CLAPPER_KNOCK_COUNT,
-                                   BOXING_CLAPPER_KNOCK_SPACING_SECONDS,
-                                   BOXING_CLAPPER_DECAY_SECONDS);
+    case SOUND_CLAPPER:
+      return computeRunSpanSeconds(CLAPPER_KNOCK_COUNT,
+                                   CLAPPER_KNOCK_SPACING_SECONDS,
+                                   CLAPPER_DECAY_SECONDS);
     case SOUND_BOXING_REST_ENDING_BUZZER:
       return BOXING_BUZZER_DURATION_SECONDS;
     default:
@@ -916,10 +910,12 @@ function buildCuesForPhase(phase, soundTheme) {
                                  SOUND_TRIPLE_CLICK, CUE_PRIORITY_LONG_REST_TRIPLE_CLICK);
     }
 
-    /* Work intervals only: the midpoint tone. */
-    if (phase.kind === PHASE_WORK) {
+    /* Work intervals that are long enough: the clapper at the halfway
+       point. */
+    if (phase.kind === PHASE_WORK &&
+        phase.durationSeconds >= MIDPOINT_CLAPPER_MINIMUM_WORK_SECONDS) {
       addCandidateAtTime(phase.startSeconds + phase.durationSeconds * WORK_MIDPOINT_FRACTION,
-                         SOUND_MIDPOINT_TONE, CUE_PRIORITY_MIDPOINT_TONE);
+                         SOUND_CLAPPER, CUE_PRIORITY_MIDPOINT_CLAPPER);
     }
   }
 
@@ -934,7 +930,7 @@ function buildCuesForPhase(phase, soundTheme) {
       addCandidateAtTime(phase.endSeconds, SOUND_BOXING_ROUND_END_BELL,
                          CUE_PRIORITY_START_TONE);
       addCandidateBeforePhaseEnd(BOXING_ROUND_ENDING_WARNING_LEAD_SECONDS,
-                                 SOUND_BOXING_ROUND_ENDING_CLAPPER,
+                                 SOUND_CLAPPER,
                                  CUE_PRIORITY_COUNTDOWN_CHORD);
       return;
     }
@@ -1698,16 +1694,16 @@ function scheduleSynthesizedBoxingBell(startTime, strikeCount) {
 }
 
 /**
- * Schedule the boxing clapper: a run of dry wooden knocks.
+ * Schedule the clapper: a run of dry wooden knocks.
  */
-function scheduleBoxingClapper(startTime) {
+function scheduleClapper(startTime) {
   const peakGainPerPartial =
-    BOXING_CLAPPER_KNOCK_PEAK_GAIN / BOXING_CLAPPER_PARTIAL_FREQUENCIES_HZ.length;
-  for (let knockIndex = 0; knockIndex < BOXING_CLAPPER_KNOCK_COUNT; knockIndex += 1) {
-    const knockTime = startTime + knockIndex * BOXING_CLAPPER_KNOCK_SPACING_SECONDS;
-    for (const frequencyHz of BOXING_CLAPPER_PARTIAL_FREQUENCIES_HZ) {
+    CLAPPER_KNOCK_PEAK_GAIN / CLAPPER_PARTIAL_FREQUENCIES_HZ.length;
+  for (let knockIndex = 0; knockIndex < CLAPPER_KNOCK_COUNT; knockIndex += 1) {
+    const knockTime = startTime + knockIndex * CLAPPER_KNOCK_SPACING_SECONDS;
+    for (const frequencyHz of CLAPPER_PARTIAL_FREQUENCIES_HZ) {
       scheduleStruckPartial(knockTime, frequencyHz, peakGainPerPartial,
-                            BOXING_CLAPPER_DECAY_SECONDS);
+                            CLAPPER_DECAY_SECONDS);
     }
   }
 }
@@ -1766,14 +1762,6 @@ function scheduleCountdownChord(startTime, frequenciesHz) {
 }
 
 /**
- * Schedule the pure midpoint tone of a work interval.
- */
-function scheduleMidpointTone(startTime) {
-  scheduleBeep(startTime, MIDPOINT_TONE_FREQUENCY_HZ, MIDPOINT_TONE_DURATION_SECONDS,
-               MIDPOINT_TONE_WAVEFORM, MIDPOINT_TONE_PEAK_GAIN);
-}
-
-/**
  * Schedule the finish chord of the whole session.
  */
 function scheduleFinishChord(startTime) {
@@ -1796,7 +1784,6 @@ function scheduleSound(soundName, startTime, frequenciesHz) {
     case SOUND_WORK_START:      scheduleStartTone(startTime, WORK_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_REST_START:      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_LONG_REST_START: scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ); break;
-    case SOUND_MIDPOINT_TONE:   scheduleMidpointTone(startTime);                                 break;
     case SOUND_COUNTDOWN_CHORD: scheduleCountdownChord(startTime, frequenciesHz);                break;
     case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
     case SOUND_SESSION_FINISH:  scheduleFinishChord(startTime);                                  break;
@@ -1806,8 +1793,8 @@ function scheduleSound(soundName, startTime, frequenciesHz) {
     case SOUND_BOXING_ROUND_END_BELL:
       scheduleBoxingBell(startTime, true);
       break;
-    case SOUND_BOXING_ROUND_ENDING_CLAPPER:
-      scheduleBoxingClapper(startTime);
+    case SOUND_CLAPPER:
+      scheduleClapper(startTime);
       break;
     case SOUND_BOXING_REST_ENDING_BUZZER:
       scheduleBoxingBuzzer(startTime);
