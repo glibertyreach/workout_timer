@@ -2300,9 +2300,9 @@ const voice = {
   noticeIsSetupHint: false
 };
 
-const VOICE_LISTENING_MESSAGE =
-  "Voice is on. Say: start, pause, resume, stop. For the sounds, say: " +
-  "musical, boxing.";
+/* Shown while voice control is listening. Kept to one short line; the
+   spoken commands themselves are not listed on screen. */
+const VOICE_LISTENING_MESSAGE = "Voice is on";
 
 /**
  * The browser's speech recognition constructor, or undefined if absent.
