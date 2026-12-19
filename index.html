@@ -82,6 +82,10 @@
        of the diagonal bar drawn across it while voice control is off. */
     --voice-button-diameter:      3.9rem;
     --voice-off-bar-color:        #e0655f;
+    /* The microphone figure inside the button: its size, and the width of
+       its lines in the units of its own 24-by-24 drawing grid. */
+    --voice-icon-size:            2.2rem;
+    --voice-icon-line-width:      1.8;
     --voice-off-bar-thickness:    0.22rem;
     /* How long the voice status takes to fade out. The script sets this
        from VOICE_STATUS_FADE_DURATION_MS, so the two cannot disagree. */
@@ -300,6 +304,21 @@
     border-color: var(--color-text);
   }
 
+  /* The microphone figure: a little over half as wide as the button,
+     drawn in outline, with rounded line ends. "display: block" and the
+     automatic margins center it in the circle. */
+  #voice-toggle-button svg {
+    display: block;
+    width: var(--voice-icon-size);
+    height: var(--voice-icon-size);
+    margin: auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: var(--voice-icon-line-width);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
   /* The diagonal bar: a thin strip as long as the button is wide, centered
      on the button and turned 45 degrees, from lower left to upper right. */
   #voice-toggle-button[aria-pressed="false"]::after {
@@ -477,7 +496,18 @@
      control is on). On the right, the voice status: the words heard, in
      quotation marks, or a plain message if voice control cannot work. -->
 <div id="voice-bar">
-  <button id="voice-toggle-button" type="button" aria-pressed="false">Voice</button>
+  <button id="voice-toggle-button" type="button" aria-pressed="false"
+          aria-label="Voice control">
+    <!-- A microphone, drawn as a line figure on a 24-by-24 grid: the
+         capsule, the cradle that curves under it, the stem and the foot.
+         It takes the color of the button's text. -->
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="9" y="2.5" width="6" height="11.5" rx="3"></rect>
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0"></path>
+      <path d="M12 17.5v4"></path>
+      <path d="M8.5 21.5h7"></path>
+    </svg>
+  </button>
   <div id="voice-status" role="status"></div>
 </div>
 <!-- Plain-language notice about the timer. Hidden when it has nothing to say. -->
@@ -504,7 +534,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 46;
+const APP_VERSION_NUMBER = 47;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -3691,7 +3721,7 @@ function handleRecognitionError(errorEvent) {
        the voice button tries again; Safari normally repeats its question
        only after the page has been reloaded. */
     disableVoiceControl("microphone or speech recognition access was refused; to be " +
-                        "asked again, reload the page and tap Voice");
+                        "asked again, reload the page and tap the microphone button");
   } else if (errorCode === "audio-capture") {
     disableVoiceControl("no microphone is available");
   } else if (errorCode === "language-not-supported") {
