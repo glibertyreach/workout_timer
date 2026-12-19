@@ -31,7 +31,9 @@
     - A buzzer sounds 10 s before the end of a rest.
 
   Musical set:
-    - A tone at the start of every interval.
+    - A tone at the start of every interval. The get-ready countdown,
+      which opens the session, starts with a more prominent signal: a
+      quick group of four notes, repeated.
     - The wooden clapper at the halfway point of each work interval of
       20 s or longer.
     - A countdown at the end of every work interval: a five-chord
@@ -411,7 +413,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 27;
+const APP_VERSION_NUMBER = 28;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -871,8 +873,28 @@ const STRUCK_SOUND_ATTACK_SECONDS = 0.002;
 const WORK_START_TONE_FREQUENCY_HZ      = 880;
 const REST_START_TONE_FREQUENCY_HZ      = 440;
 const LONG_REST_START_TONE_FREQUENCY_HZ = 330;
-const GET_READY_START_TONE_FREQUENCY_HZ = 587;
 const START_TONE_DURATION_SECONDS       = 0.45;
+
+/* The signal that opens the session, at the start of the get-ready
+   countdown. It is not a single tone like the others but a quick group of
+   four short notes ("quadruplet"), sounded more than once, so that it
+   cannot be mistaken for any other cue.
+     FREQUENCY       pitch of every note (F5, the key note of the
+                     countdown progression as it is played)
+     NOTE_COUNT      notes in one group
+     NOTE_DURATION   length of one note
+     NOTE_SPACING    time from the start of one note to the start of the
+                     next within a group
+     GROUP_COUNT     how many times the group is sounded
+     GROUP_SPACING   time from the start of one group to the start of the
+                     next; it must exceed the length of a group, and the
+                     difference is the pause between groups */
+const GET_READY_SIGNAL_FREQUENCY_HZ           = 698.46;
+const GET_READY_SIGNAL_NOTE_COUNT             = 4;
+const GET_READY_SIGNAL_NOTE_DURATION_SECONDS  = 0.07;
+const GET_READY_SIGNAL_NOTE_SPACING_SECONDS   = 0.12;
+const GET_READY_SIGNAL_GROUP_COUNT            = 2;
+const GET_READY_SIGNAL_GROUP_SPACING_SECONDS  = 0.75;
 
 /* Clicks: very short, bright bursts. The triple click is the same click
    repeated at a fixed spacing. */
@@ -1111,6 +1133,12 @@ function computeSoundSpanSeconds(soundName) {
 
   switch (soundName) {
     case SOUND_GET_READY_START:
+      /* Several groups of notes: from the first note of the first group
+         to the end of the last note of the last group. */
+      return (GET_READY_SIGNAL_GROUP_COUNT - 1) * GET_READY_SIGNAL_GROUP_SPACING_SECONDS +
+             computeRunSpanSeconds(GET_READY_SIGNAL_NOTE_COUNT,
+                                   GET_READY_SIGNAL_NOTE_SPACING_SECONDS,
+                                   GET_READY_SIGNAL_NOTE_DURATION_SECONDS);
     case SOUND_WORK_START:
     case SOUND_REST_START:
     case SOUND_LONG_REST_START:
@@ -2148,6 +2176,21 @@ function scheduleClicks(startTime, clickCount) {
 }
 
 /**
+ * Schedule the signal that opens the session: a quick group of notes,
+ * sounded GET_READY_SIGNAL_GROUP_COUNT times.
+ */
+function scheduleGetReadySignal(startTime) {
+  for (let groupIndex = 0; groupIndex < GET_READY_SIGNAL_GROUP_COUNT; groupIndex += 1) {
+    const groupStartTime = startTime + groupIndex * GET_READY_SIGNAL_GROUP_SPACING_SECONDS;
+    for (let noteIndex = 0; noteIndex < GET_READY_SIGNAL_NOTE_COUNT; noteIndex += 1) {
+      scheduleBeep(groupStartTime + noteIndex * GET_READY_SIGNAL_NOTE_SPACING_SECONDS,
+                   GET_READY_SIGNAL_FREQUENCY_HZ, GET_READY_SIGNAL_NOTE_DURATION_SECONDS,
+                   TONE_WAVEFORM, TONE_PEAK_GAIN);
+    }
+  }
+}
+
+/**
  * Schedule a start tone of the given pitch.
  */
 function scheduleStartTone(startTime, frequencyHz) {
@@ -2210,7 +2253,7 @@ function scheduleSound(soundName, startTime, countdownChord) {
     return;
   }
   switch (soundName) {
-    case SOUND_GET_READY_START: scheduleStartTone(startTime, GET_READY_START_TONE_FREQUENCY_HZ); break;
+    case SOUND_GET_READY_START: scheduleGetReadySignal(startTime);                               break;
     case SOUND_WORK_START:      scheduleStartTone(startTime, WORK_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_REST_START:      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ);      break;
     case SOUND_LONG_REST_START: scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ); break;
