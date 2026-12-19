@@ -196,6 +196,14 @@
     border-color: var(--color-text);
   }
 
+  /* A small, dim line that tells the user which release is loaded. */
+  #app-version-line {
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    text-align: right;
+    color: var(--color-text-muted);
+  }
+
   #session-total-preview {
     margin: 0.4rem 0;
     font-size: 1.05rem;
@@ -323,6 +331,8 @@
     </div>
     <div id="session-total-preview"></div>
     <button id="voice-toggle-button" type="button">Turn voice control on</button>
+    <!-- Which release of the app is loaded; filled in by the script. -->
+    <div id="app-version-line"></div>
   </section>
 
   <!-- Timer view: shown while a session is running, paused, or finished. -->
@@ -357,6 +367,12 @@
 /*    what it controls. Nothing below this section uses a bare literal    */
 /*    for a tunable quantity.                                             */
 /* ====================================================================== */
+
+/* ---- Release identification ------------------------------------------ */
+/* Shown at the bottom of the setup view, so that it is possible to tell
+   whether Safari has loaded the newest release or an older cached copy.
+   This number is raised by one with every published change. */
+const APP_VERSION_NUMBER = 15;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1152,6 +1168,7 @@ const elements = {
   soundThemeChoices:  document.getElementById("sound-theme-choices"),
   sessionTotalPreview: document.getElementById("session-total-preview"),
   voiceToggleButton:  document.getElementById("voice-toggle-button"),
+  appVersionLine:     document.getElementById("app-version-line"),
   timerView:          document.getElementById("timer-view"),
   phaseLabel:         document.getElementById("phase-label"),
   countdownDisplay:   document.getElementById("countdown-display"),
@@ -2629,6 +2646,7 @@ buildSetupRows(initialSettings);
 buildSoundThemeChoice(initialSettings[SOUND_THEME_SETTING_KEY]);
 renderControls();
 renderVoiceToggle();
+elements.appVersionLine.textContent = "Version " + APP_VERSION_NUMBER;
 applyAudioSessionType(false);
 
 if (getSpeechRecognitionConstructor()) {
