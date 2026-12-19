@@ -411,7 +411,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 24;
+const APP_VERSION_NUMBER = 25;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -859,6 +859,9 @@ const TIME_COMPARISON_EPSILON_SECONDS = 0.0005;
    "resume" continues a paused session; "start" does that too, and also
    begins a new session. */
 const VOICE_COMMAND_START  = "start";
+/* A second word for "start". A lone, short "start" is often missed by
+   the recognizer; "begin" has two syllables and is heard more reliably. */
+const VOICE_COMMAND_BEGIN  = "begin";
 const VOICE_COMMAND_PAUSE  = "pause";
 const VOICE_COMMAND_RESUME = "resume";
 const VOICE_COMMAND_STOP   = "stop";
@@ -881,7 +884,8 @@ const VOICE_COMMAND_PRESETS = {
   "2":   "2"
 };
 const VOICE_COMMAND_WORDS = [
-  VOICE_COMMAND_START, VOICE_COMMAND_PAUSE, VOICE_COMMAND_RESUME, VOICE_COMMAND_STOP
+  VOICE_COMMAND_START, VOICE_COMMAND_BEGIN, VOICE_COMMAND_PAUSE, VOICE_COMMAND_RESUME,
+  VOICE_COMMAND_STOP
 ].concat(Object.keys(VOICE_COMMAND_SOUND_THEMES), Object.keys(VOICE_COMMAND_PRESETS));
 const VOICE_RECOGNITION_LANGUAGE = "en-US";
 /* Safari ends a recognition session after a few seconds of silence. This
@@ -2835,7 +2839,7 @@ function isPresetVoiceCommand(commandWord) {
 function executeVoiceCommand(commandWord) {
   if (isPresetVoiceCommand(commandWord)) {
     selectPreset(VOICE_COMMAND_PRESETS[commandWord]);
-  } else if (commandWord === VOICE_COMMAND_START) {
+  } else if (commandWord === VOICE_COMMAND_START || commandWord === VOICE_COMMAND_BEGIN) {
     performStartCommand();
   } else if (commandWord === VOICE_COMMAND_PAUSE) {
     performPauseCommand();
