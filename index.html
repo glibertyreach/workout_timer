@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 38;
+const APP_VERSION_NUMBER = 39;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1036,6 +1036,22 @@ const WORK_START_TONE_FREQUENCY_HZ      = 880;
 const REST_START_TONE_FREQUENCY_HZ      = 440;
 const LONG_REST_START_TONE_FREQUENCY_HZ = 330;
 const START_TONE_DURATION_SECONDS       = 0.45;
+/* The long rest's start tone lasts this many times as long as the others,
+   so that a long rest is told from a short one by length as well as by
+   pitch. */
+const LONG_REST_START_TONE_DURATION_FACTOR = 2;
+const LONG_REST_START_TONE_DURATION_SECONDS =
+  START_TONE_DURATION_SECONDS * LONG_REST_START_TONE_DURATION_FACTOR;
+/* The start of work is not one tone but a triplet: three short notes of
+   the work pitch in quick, even succession.
+     NOTE_COUNT     notes in the triplet
+     NOTE_DURATION  length of one note
+     NOTE_SPACING   time from the start of one note to the start of the
+                    next; the difference from NOTE_DURATION is the silence
+                    between notes */
+const WORK_START_TRIPLET_NOTE_COUNT            = 3;
+const WORK_START_TRIPLET_NOTE_DURATION_SECONDS = 0.11;
+const WORK_START_TRIPLET_NOTE_SPACING_SECONDS  = 0.17;
 
 /* The signal that opens the session, at the start of the get-ready
    countdown. It is not a single tone like the others but a quick group of
@@ -1302,9 +1318,13 @@ function computeSoundSpanSeconds(soundName) {
                                    GET_READY_SIGNAL_NOTE_SPACING_SECONDS,
                                    GET_READY_SIGNAL_NOTE_DURATION_SECONDS);
     case SOUND_WORK_START:
+      return computeRunSpanSeconds(WORK_START_TRIPLET_NOTE_COUNT,
+                                   WORK_START_TRIPLET_NOTE_SPACING_SECONDS,
+                                   WORK_START_TRIPLET_NOTE_DURATION_SECONDS);
     case SOUND_REST_START:
-    case SOUND_LONG_REST_START:
       return START_TONE_DURATION_SECONDS;
+    case SOUND_LONG_REST_START:
+      return LONG_REST_START_TONE_DURATION_SECONDS;
     case SOUND_COUNTDOWN_CHORD:
       return COUNTDOWN_CHORD_DURATION_SECONDS;
     case SOUND_TRIPLE_CLICK:
@@ -2353,11 +2373,21 @@ function scheduleGetReadySignal(startTime) {
 }
 
 /**
- * Schedule a start tone of the given pitch.
+ * Schedule a start tone of the given pitch and length.
  */
-function scheduleStartTone(startTime, frequencyHz) {
-  scheduleBeep(startTime, frequencyHz, START_TONE_DURATION_SECONDS,
-               TONE_WAVEFORM, TONE_PEAK_GAIN);
+function scheduleStartTone(startTime, frequencyHz, durationSeconds) {
+  scheduleBeep(startTime, frequencyHz, durationSeconds, TONE_WAVEFORM, TONE_PEAK_GAIN);
+}
+
+/**
+ * Schedule the signal for the start of work: a triplet of short notes.
+ */
+function scheduleWorkStartTriplet(startTime) {
+  for (let noteIndex = 0; noteIndex < WORK_START_TRIPLET_NOTE_COUNT; noteIndex += 1) {
+    scheduleBeep(startTime + noteIndex * WORK_START_TRIPLET_NOTE_SPACING_SECONDS,
+                 WORK_START_TONE_FREQUENCY_HZ, WORK_START_TRIPLET_NOTE_DURATION_SECONDS,
+                 TONE_WAVEFORM, TONE_PEAK_GAIN);
+  }
 }
 
 /**
@@ -2564,9 +2594,14 @@ function scheduleSound(soundName, startTime, countdownChord) {
   }
   switch (soundName) {
     case SOUND_GET_READY_START: scheduleGetReadySignal(startTime);                               break;
-    case SOUND_WORK_START:      scheduleStartTone(startTime, WORK_START_TONE_FREQUENCY_HZ);      break;
-    case SOUND_REST_START:      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ);      break;
-    case SOUND_LONG_REST_START: scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ); break;
+    case SOUND_WORK_START:      scheduleWorkStartTriplet(startTime);                             break;
+    case SOUND_REST_START:
+      scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ, START_TONE_DURATION_SECONDS);
+      break;
+    case SOUND_LONG_REST_START:
+      scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ,
+                        LONG_REST_START_TONE_DURATION_SECONDS);
+      break;
     case SOUND_COUNTDOWN_CHORD: scheduleCountdownChord(startTime, countdownChord);               break;
     case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
     case SOUND_SESSION_FINISH:  scheduleFinishChord(startTime);                                  break;
