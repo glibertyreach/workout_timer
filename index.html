@@ -30,7 +30,7 @@
     - A triple click 10 s before the end of a long rest.
     - When an interval is too short for all of its cues, the less
       important cues are dropped so that no two sounds overlap.
-    - A fanfare when the session finishes.
+    - A single sustained major chord when the session finishes.
 
   The whole app is this one file: no build step, no dependencies.
 -->
@@ -384,12 +384,15 @@ const CLICK_DURATION_SECONDS            = 0.03;
 const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
 const TRIPLE_CLICK_COUNT                = 3;
 
-/* Finish fanfare: three rising notes (C6, E6, G6), the last one held. It
-   sits an octave above the countdown scale so the two cannot be confused. */
-const FINISH_FANFARE_FREQUENCIES_HZ     = [1046.50, 1318.51, 1567.98];
-const FINISH_FANFARE_NOTE_SPACING_SECONDS = 0.22;
-const FINISH_FANFARE_NOTE_DURATION_SECONDS = 0.20;
-const FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS = 0.80;
+/* Finish chord: a C major triad (C5, E5, G5) sounded together and left
+   to fade. It is built on the fundamental that the countdown scale ends
+   on. The soft triangle waveform and the long fade keep it plain. The
+   per-note gain is low because the three notes add together. */
+const FINISH_CHORD_FREQUENCIES_HZ       = [523.25, 659.25, 783.99];
+const FINISH_CHORD_DURATION_SECONDS     = 1.50;
+const FINISH_CHORD_RELEASE_SECONDS      = 0.90;
+const FINISH_CHORD_WAVEFORM             = "triangle";
+const FINISH_CHORD_PEAK_GAIN_PER_NOTE   = 0.33;
 
 /* Oscillator waveforms. Square waves cut through gym noise better. */
 const TONE_WAVEFORM  = "square";
@@ -585,8 +588,7 @@ function computeSoundSpanSeconds(soundName) {
     case SOUND_TRIPLE_CLICK:
       return computeClickRunSpanSeconds(TRIPLE_CLICK_COUNT);
     case SOUND_SESSION_FINISH:
-      return (FINISH_FANFARE_FREQUENCIES_HZ.length - 1) * FINISH_FANFARE_NOTE_SPACING_SECONDS +
-             FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS;
+      return FINISH_CHORD_DURATION_SECONDS;
     default:
       return 0;
   }
@@ -703,7 +705,7 @@ function buildCueList(schedule) {
     cues = cues.concat(buildCuesForPhase(phase));
   }
 
-  /* The fanfare starts at the very end of the timeline. */
+  /* The finish chord starts at the very end of the timeline. */
   cues.push({
     timeSeconds: computeTimelineLengthSeconds(schedule),
     soundName: SOUND_SESSION_FINISH
@@ -964,8 +966,11 @@ function applyAudioSessionType(isVoiceControlListening) {
  *   durationSeconds  total length, including the fade in and fade out
  *   waveform         oscillator type
  *   peakGain         loudness, 0..1
+ *   fadeOutSeconds   optional; length of the fade out. When omitted, the
+ *                    short default TONE_RELEASE_SECONDS is used.
  */
-function scheduleBeep(startTime, frequencyHz, durationSeconds, waveform, peakGain) {
+function scheduleBeep(startTime, frequencyHz, durationSeconds, waveform, peakGain,
+                      fadeOutSeconds) {
   const oscillator = audioContext.createOscillator();
   const gainNode = audioContext.createGain();
   const endTime = startTime + durationSeconds;
@@ -973,11 +978,14 @@ function scheduleBeep(startTime, frequencyHz, durationSeconds, waveform, peakGai
   oscillator.type = waveform;
   oscillator.frequency.setValueAtTime(frequencyHz, startTime);
 
-  /* Envelope: quick fade in, hold, quick fade out. The fades are shortened
-     for very short sounds (clicks) so that they still fit. */
+  /* Envelope: quick fade in, hold, fade out. The fade in is shortened for
+     very short sounds (clicks) so that it still fits, and the fade out is
+     limited to whatever remains after the fade in. */
   const HALF = 0.5;
   const attackSeconds = Math.min(TONE_ATTACK_SECONDS, durationSeconds * HALF);
-  const releaseSeconds = Math.min(TONE_RELEASE_SECONDS, durationSeconds * HALF);
+  const requestedReleaseSeconds =
+    (fadeOutSeconds === undefined) ? TONE_RELEASE_SECONDS : fadeOutSeconds;
+  const releaseSeconds = Math.min(requestedReleaseSeconds, durationSeconds - attackSeconds);
   gainNode.gain.setValueAtTime(SILENT_GAIN, startTime);
   gainNode.gain.linearRampToValueAtTime(peakGain, startTime + attackSeconds);
   gainNode.gain.setValueAtTime(peakGain, endTime - releaseSeconds);
@@ -1033,17 +1041,15 @@ function scheduleMidpointTone(startTime) {
 }
 
 /**
- * Schedule the three-note finish fanfare.
+ * Schedule the finish chord: every note of the triad starts together and
+ * fades out together.
  */
-function scheduleFinishFanfare(startTime) {
-  const lastNoteIndex = FINISH_FANFARE_FREQUENCIES_HZ.length - 1;
-  FINISH_FANFARE_FREQUENCIES_HZ.forEach(function (frequencyHz, noteIndex) {
-    const noteDurationSeconds = (noteIndex === lastNoteIndex)
-      ? FINISH_FANFARE_LAST_NOTE_DURATION_SECONDS
-      : FINISH_FANFARE_NOTE_DURATION_SECONDS;
-    scheduleBeep(startTime + noteIndex * FINISH_FANFARE_NOTE_SPACING_SECONDS,
-                 frequencyHz, noteDurationSeconds, TONE_WAVEFORM, TONE_PEAK_GAIN);
-  });
+function scheduleFinishChord(startTime) {
+  for (const frequencyHz of FINISH_CHORD_FREQUENCIES_HZ) {
+    scheduleBeep(startTime, frequencyHz, FINISH_CHORD_DURATION_SECONDS,
+                 FINISH_CHORD_WAVEFORM, FINISH_CHORD_PEAK_GAIN_PER_NOTE,
+                 FINISH_CHORD_RELEASE_SECONDS);
+  }
 }
 
 /**
@@ -1063,7 +1069,7 @@ function scheduleSound(soundName, startTime, frequencyHz) {
     case SOUND_MIDPOINT_TONE:   scheduleMidpointTone(startTime);                                 break;
     case SOUND_COUNTDOWN_NOTE:  scheduleCountdownNote(startTime, frequencyHz);                   break;
     case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
-    case SOUND_SESSION_FINISH:  scheduleFinishFanfare(startTime);                                break;
+    case SOUND_SESSION_FINISH:  scheduleFinishChord(startTime);                                  break;
     default: break;
   }
 }
@@ -1359,7 +1365,7 @@ function stopSession() {
 }
 
 /**
- * Called by the main loop when the timeline has run out. The fanfare has
+ * Called by the main loop when the timeline has run out. The chord has
  * already been scheduled by the look-ahead, so it is NOT cancelled here.
  */
 function finishSession() {
