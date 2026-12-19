@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 39;
+const APP_VERSION_NUMBER = 40;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -838,6 +838,7 @@ const COUNTDOWN_MELODY_ENABLED              = true;
                           is bright at the pluck and mellows at once. */
 const INSTRUMENT_VOICE_ENGLISH_HORN     = "englishHorn";
 const INSTRUMENT_VOICE_CLASSICAL_GUITAR = "classicalGuitar";
+const INSTRUMENT_VOICE_FRENCH_HORN      = "frenchHorn";
 const INSTRUMENT_VOICES = {
   /* A double reed: nasal and dark. Its overtones are nearly as strong as
      its fundamental, it speaks gently, and a held note gains a slight
@@ -859,6 +860,20 @@ const INSTRUMENT_VOICES = {
     decayTimeConstantSeconds: 0.45,
     vibrato: null,
     brightness: { startCutoffHz: 4500, endCutoffHz: 1100, sweepSeconds: 0.35 }
+  },
+  /* Mellow brass: a strong fundamental with overtones that fall away
+     quickly, and a slow swell into each note. A brass note starts dull
+     and brightens as it grows, so the brightness filter OPENS here (its
+     start cutoff is the lower one), the reverse of the plucked string.
+     No vibrato, so that held chords, and the clashes within them, stay
+     steady. */
+  [INSTRUMENT_VOICE_FRENCH_HORN]: {
+    harmonicAmplitudes: [1.00, 0.60, 0.35, 0.18, 0.08, 0.04, 0.02],
+    attackSeconds: 0.09,
+    releaseSeconds: 0.28,
+    decayTimeConstantSeconds: null,
+    vibrato: null,
+    brightness: { startCutoffHz: 500, endCutoffHz: 2200, sweepSeconds: 0.14 }
   }
 };
 
@@ -912,11 +927,19 @@ const STRUMMED_GUITAR_CHORD_STYLE = {
   totalPeakGain: 0.85,
   strumStaggerSeconds: 0.014
 };
-/* No progression has a chord style of its own at present, so all use the
-   default. To put the guitar back under the nocturne, add the line
-       [COUNTDOWN_PROGRESSION_NOCTURNE]: STRUMMED_GUITAR_CHORD_STYLE
-   between the braces. */
+/* A section of French horns: every note of the chord swells in together
+   and is held. */
+const FRENCH_HORN_CHORD_STYLE = {
+  instrumentVoice: INSTRUMENT_VOICE_FRENCH_HORN,
+  totalPeakGain: 0.6,
+  strumStaggerSeconds: 0
+};
+/* The nocturne's chords are played by the horns. To hear it with the
+   guitar instead, put STRUMMED_GUITAR_CHORD_STYLE in place of
+   FRENCH_HORN_CHORD_STYLE; to return to the plain sustained chord, remove
+   the line, so that the default is used. */
 const COUNTDOWN_CHORD_STYLES = {
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: FRENCH_HORN_CHORD_STYLE
 };
 const ACTIVE_COUNTDOWN_CHORD_STYLE =
   COUNTDOWN_CHORD_STYLES[ACTIVE_COUNTDOWN_PROGRESSION_KEY] || DEFAULT_COUNTDOWN_CHORD_STYLE;
