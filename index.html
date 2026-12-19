@@ -239,9 +239,13 @@
     margin: 0.1em 0;
   }
 
-  #progress-line {
-    font-size: 7vw;
-    font-weight: 600;
+  /* Round and block counters, each on a line of its own and large enough
+     to read at a distance. */
+  #round-line,
+  #block-line {
+    font-size: 10vw;
+    font-weight: 700;
+    line-height: 1.2;
   }
 
   #total-remaining-line {
@@ -324,7 +328,8 @@
   <section id="timer-view" hidden>
     <div id="phase-label"></div>
     <div id="countdown-display"></div>
-    <div id="progress-line"></div>
+    <div id="round-line"></div>
+    <div id="block-line"></div>
     <div id="total-remaining-line"></div>
   </section>
 </main>
@@ -651,9 +656,15 @@ const VOICE_COMMAND_START  = "start";
 const VOICE_COMMAND_PAUSE  = "pause";
 const VOICE_COMMAND_RESUME = "resume";
 const VOICE_COMMAND_STOP   = "stop";
+/* Each sound theme can also be chosen by saying its name. This maps the
+   spoken word to the theme it selects. */
+const VOICE_COMMAND_SOUND_THEMES = {
+  "musical": SOUND_THEME_MUSICAL,
+  "boxing":  SOUND_THEME_BOXING
+};
 const VOICE_COMMAND_WORDS = [
   VOICE_COMMAND_START, VOICE_COMMAND_PAUSE, VOICE_COMMAND_RESUME, VOICE_COMMAND_STOP
-];
+].concat(Object.keys(VOICE_COMMAND_SOUND_THEMES));
 const VOICE_RECOGNITION_LANGUAGE = "en-US";
 /* Safari ends a recognition session after a few seconds of silence. This
    is the wait before a fresh session is started. */
@@ -1142,7 +1153,8 @@ const elements = {
   timerView:          document.getElementById("timer-view"),
   phaseLabel:         document.getElementById("phase-label"),
   countdownDisplay:   document.getElementById("countdown-display"),
-  progressLine:       document.getElementById("progress-line"),
+  roundLine:          document.getElementById("round-line"),
+  blockLine:          document.getElementById("block-line"),
   totalRemainingLine: document.getElementById("total-remaining-line"),
   voiceNotice:        document.getElementById("voice-notice"),
   voiceTranscript:    document.getElementById("voice-transcript"),
@@ -1154,6 +1166,8 @@ const elements = {
 
 /* The sound theme currently chosen on the setup view. */
 let selectedSoundTheme = DEFAULT_SOUND_THEME;
+/* The buttons of the sound-theme choice, filled by buildSoundThemeChoice. */
+const soundThemeChoiceButtons = [];
 
 /**
  * True when the given value is the key of one of the offered sound themes.
@@ -1356,31 +1370,28 @@ function buildSetupRows(initialSettings) {
  */
 function buildSoundThemeChoice(initialSoundTheme) {
   selectedSoundTheme = initialSoundTheme;
-  const choiceButtons = [];
-
-  /* Highlight the button of the chosen theme and no other. */
-  function renderChoice() {
-    for (const choiceButton of choiceButtons) {
-      choiceButton.setAttribute(
-        "aria-pressed", String(choiceButton.dataset.soundTheme === selectedSoundTheme));
-    }
-  }
-
   for (const choice of SOUND_THEME_CHOICES) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = choice.label;
     button.dataset.soundTheme = choice.key;
     button.addEventListener("click", function () {
-      selectedSoundTheme = choice.key;
-      renderChoice();
-      /* Remember the choice at once, not only when a session starts. */
-      saveSettings(readSettingsFromInputs());
+      performSelectSoundThemeCommand(choice.key);
     });
-    choiceButtons.push(button);
+    soundThemeChoiceButtons.push(button);
     elements.soundThemeChoices.appendChild(button);
   }
-  renderChoice();
+  renderSoundThemeChoice();
+}
+
+/**
+ * Highlight the button of the chosen sound theme and no other.
+ */
+function renderSoundThemeChoice() {
+  for (const choiceButton of soundThemeChoiceButtons) {
+    choiceButton.setAttribute(
+      "aria-pressed", String(choiceButton.dataset.soundTheme === selectedSoundTheme));
+  }
 }
 
 
@@ -2122,7 +2133,8 @@ function renderTimerDisplay(elapsedSeconds) {
     elements.body.dataset.phase = "finished";
     elements.phaseLabel.textContent = "Done";
     elements.countdownDisplay.textContent = formatMinutesAndSeconds(0);
-    elements.progressLine.textContent = "Session complete";
+    elements.roundLine.textContent = "Session complete";
+    elements.blockLine.textContent = "";
     elements.totalRemainingLine.textContent = "";
     return;
   }
@@ -2136,9 +2148,10 @@ function renderTimerDisplay(elapsedSeconds) {
   elements.phaseLabel.textContent = PHASE_LABEL_TEXT[phase.kind];
   elements.countdownDisplay.textContent =
     formatMinutesAndSeconds(phase.endSeconds - elapsedSeconds);
-  elements.progressLine.textContent =
-    "Round " + phase.roundNumber + " of " + timer.roundsPerBlock +
-    "  \u00b7  Block " + phase.blockNumber + " of " + timer.blockCount;
+  elements.roundLine.textContent =
+    "Round " + phase.roundNumber + " of " + timer.roundsPerBlock;
+  elements.blockLine.textContent =
+    "Block " + phase.blockNumber + " of " + timer.blockCount;
 
   /* Session time remaining excludes the get-ready countdown: during
      get-ready it holds at the full session length. */
@@ -2216,6 +2229,32 @@ function performPauseButtonCommand() {
 }
 
 /**
+ * Choose a sound theme, from its button or by voice. The choice is
+ * remembered at once. If a session is in progress, its remaining cues are
+ * rebuilt in the new theme, so the change is heard from that moment on.
+ */
+function performSelectSoundThemeCommand(soundTheme) {
+  if (!isKnownSoundTheme(soundTheme)) {
+    return;
+  }
+  selectedSoundTheme = soundTheme;
+  renderSoundThemeChoice();
+  saveSettings(readSettingsFromInputs());
+
+  if (!isSessionActive()) {
+    return;
+  }
+  timer.cues = buildCueList(timer.schedule, soundTheme);
+  if (timer.state === STATE_RUNNING) {
+    /* Silence anything of the old theme that is already scheduled, then
+       continue with the new theme's cues from the present moment. (When
+       paused, resumeSession does the equivalent on resuming.) */
+    cancelScheduledSounds();
+    resetCueIndexForTime(computeElapsedSeconds(performance.now()));
+  }
+}
+
+/**
  * "Stop": reset to the setup view.
  */
 function performStopCommand() {
@@ -2259,8 +2298,8 @@ const voice = {
 };
 
 const VOICE_LISTENING_MESSAGE =
-  "Voice control is on. Say \u201cstart\u201d, \u201cpause\u201d, " +
-  "\u201cresume\u201d, or \u201cstop\u201d.";
+  "Voice is on. Say: start, pause, resume, stop. For the sounds, say: " +
+  "musical, boxing.";
 
 /**
  * The browser's speech recognition constructor, or undefined if absent.
@@ -2385,6 +2424,8 @@ function executeVoiceCommand(commandWord) {
     performResumeCommand();
   } else if (commandWord === VOICE_COMMAND_STOP) {
     performStopCommand();
+  } else if (Object.prototype.hasOwnProperty.call(VOICE_COMMAND_SOUND_THEMES, commandWord)) {
+    performSelectSoundThemeCommand(VOICE_COMMAND_SOUND_THEMES[commandWord]);
   }
 
   /* Briefly confirm on screen what was heard. */
