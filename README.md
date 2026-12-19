@@ -10,9 +10,10 @@ voice as well as by touch.
 There is nothing to install, no account, and no build step. The whole app is
 one file, [`index.html`](index.html).
 
-| Setup view | Timer view |
+| View | Link |
 |---|---|
-| <img src="docs/setup-view.png" alt="Setup view: six adjustable values, the choice of sounds, the voice button, and Start, Pause, Stop" width="300"> | <img src="docs/timer-view.png" alt="Timer view during a work interval: phase name, countdown, round and block, session time remaining" width="300"> |
+| Setup view | <img src="docs/setup-view.png" alt="Setup view: six adjustable values, the choice of sounds, the voice button, and Start, Pause, Stop" width="300"> |
+| Timer view | <img src="docs/timer-view.png" alt="Timer view during a work interval: phase name, countdown, round and block, session time remaining" width="300"> |
 
 (Screenshots are from an automated browser at iPhone 13 screen size.)
 
@@ -31,17 +32,24 @@ The sections [What it has been tested under](#what-it-has-been-tested-under)
 and [Where it is expected to work](#where-it-is-expected-to-work) give the
 details.
 
+**A request, as a courtesy.** If you test the app on a different platform, or
+change it so that it works on one, please leave a note saying so, so that
+others may benefit. The simplest place is a new entry on this repository's
+[Issues page](https://github.com/glibertyreach/workout_timer/issues): say
+which device, system version and browser you used, and what did and did not
+work. This is a request only; the license asks nothing of you.
+
 ## What it does
 
 A session is built from three nested levels:
 
-1. **Interval pair:** a work interval followed by a short rest.
+1. **Interval pair:** a work interval followed by a rest interval.
 2. **Block:** a number of interval pairs, called rounds.
 3. **Session:** a number of blocks, separated by a long rest.
 
 Two rules shape the total:
 
-- The last short rest of each block is skipped, because a long rest (or the
+- The last rest of each block is skipped, because a long rest (or the
   end of the session) follows it directly.
 - There is no long rest after the final block.
 
@@ -55,7 +63,8 @@ is not counted in that total.
 
 1. Open the link above in Safari on an iPhone.
 2. Set the six values with the − and + buttons.
-3. Choose a sound set, Musical or Boxing.
+3. Choose a sound set (the group of audible signals that mark the start,
+   the approach of the end, and the end of each interval): Musical or Boxing.
 4. Tap **Start**.
 5. Tap **Pause** to hold (the same button then reads **Resume**), and
    **Stop** to abandon the session and return to the setup view.
@@ -70,7 +79,7 @@ when they are connected.
 |---|---|
 | **Preset 1 / 2** | Two saved configurations. Tapping one loads it. Every change you make is saved at once into the selected preset, and the selected preset is remembered the next time you open the page. A preset holds the six values and the sound set. |
 | **Work** | Length of each work interval. 0:05 to 60:00, in steps of 5 s. |
-| **Rest** | Length of each short rest. 0:03 to 60:00, in steps of 5 s. |
+| **Rest** | Length of each rest. 0:03 to 60:00, in steps of 5 s. |
 | **Rounds per block** | Work intervals in one block. 1 to 99. |
 | **Long rest** | Rest between blocks. 0:00 to 60:00, in steps of 10 s. |
 | **Blocks** | Blocks in the session. 1 to 99. |
@@ -83,7 +92,7 @@ Changing a value:
 - **Tap − or +** to change it by one step.
 - **Press and hold − or +** to move a time quickly: after a little over half
   a second it jumps to the next whole minute, and keeps jumping minute by
-  minute while held. Holding on a count repeats the ordinary step.
+  minute while held.
 - **Tap the value itself** to type it. A time can be typed as seconds (`90`)
   or as minutes and seconds (`1:30` or `1.30`). Out-of-range entries are
   brought back into range.
@@ -156,7 +165,6 @@ Notes:
 | Halfway through work (work of 20 s or more) | A wooden clapper |
 | Last 5 seconds of work | Five chords, one per second, with a short melody that slows from five notes to one |
 | 5 seconds before the end of a rest, long rest or get-ready | The clapper |
-| 10 seconds before the end of a long rest | A triple click |
 | End of the session | A single sustained chord |
 
 **Boxing** (the conventions of a boxing timekeeper)

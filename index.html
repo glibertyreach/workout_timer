@@ -42,7 +42,6 @@
       ACTIVE_COUNTDOWN_PROGRESSION_KEY picks one.
     - The clapper 5 s before the end of every other interval (rest, long
       rest, get ready), as the warning that work is about to begin.
-    - A triple click 10 s before the end of a long rest.
     - When an interval is too short for all of its cues, the less
       important cues are dropped so that no two sounds overlap.
     - A single sustained major chord when the session finishes.
@@ -534,7 +533,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 48;
+const APP_VERSION_NUMBER = 52;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -614,7 +613,7 @@ const PHASE_LABEL_TEXT = {
   [PHASE_LONG_REST]: "Long rest"
 };
 
-/* ---- When the click cues fire ---------------------------------------- */
+/* ---- Musical sound set: when the cues fire --------------------------- */
 /* Musical set: the clapper sounds at this fraction of a work interval... */
 const WORK_MIDPOINT_FRACTION = 0.5;
 /* ...but only when the work interval is at least this long. A shorter
@@ -1157,8 +1156,6 @@ const COUNTDOWN_CHORD_STYLES = {
 };
 const ACTIVE_COUNTDOWN_CHORD_STYLE =
   COUNTDOWN_CHORD_STYLES[ACTIVE_COUNTDOWN_PROGRESSION_KEY] || DEFAULT_COUNTDOWN_CHORD_STYLE;
-/* The triple click sounds this long before the end of a long rest. */
-const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
 /* Musical set: the clapper sounds this many seconds before the end of a
    rest, a long rest and the get-ready countdown, to warn that work is
    about to begin. */
@@ -1174,8 +1171,7 @@ const MINIMUM_GAP_BETWEEN_CUES_SECONDS = 0.04;
    wins a collision. */
 const CUE_PRIORITY_START_TONE             = 1;
 const CUE_PRIORITY_COUNTDOWN_CHORD         = 2;
-const CUE_PRIORITY_LONG_REST_TRIPLE_CLICK = 3;
-const CUE_PRIORITY_MIDPOINT_CLAPPER          = 4;
+const CUE_PRIORITY_MIDPOINT_CLAPPER        = 3;
 
 /* ---- Boxing sound set: when the cues fire ----------------------------- */
 /* Boxing timekeepers warn of the end of a round, and of the end of a rest,
@@ -1311,12 +1307,6 @@ const GET_READY_SIGNAL_NOTE_SPACING_SECONDS   = 0.12;
 const GET_READY_SIGNAL_GROUP_COUNT            = 2;
 const GET_READY_SIGNAL_GROUP_SPACING_SECONDS  = 0.75;
 
-/* Clicks: very short, bright bursts. The triple click is the same click
-   repeated at a fixed spacing. */
-const CLICK_FREQUENCY_HZ                = 1800;
-const CLICK_DURATION_SECONDS            = 0.03;
-const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
-const TRIPLE_CLICK_COUNT                = 3;
 
 /* Finish chord: a major triad sounded together and left to fade. It is
    written as C major (C5, E5, G5) and then moved to the key of the active
@@ -1339,11 +1329,9 @@ const FINISH_CHORD_PEAK_GAIN_PER_NOTE   = 0.33;
 
 /* Oscillator waveforms. Square waves cut through gym noise better. */
 const TONE_WAVEFORM  = "square";
-const CLICK_WAVEFORM = "square";
 
 /* Loudness (0..1) and the fade in/out that prevents audible pops. */
 const TONE_PEAK_GAIN        = 0.9;
-const CLICK_PEAK_GAIN       = 1.0;
 const TONE_ATTACK_SECONDS   = 0.005;
 const TONE_RELEASE_SECONDS  = 0.02;
 /* A gain of exactly zero cannot be the target of an exponential ramp, and
@@ -1444,7 +1432,6 @@ const SOUND_WORK_START      = "workStart";
 const SOUND_REST_START      = "restStart";
 const SOUND_LONG_REST_START = "longRestStart";
 const SOUND_COUNTDOWN_CHORD = "countdownChord";
-const SOUND_TRIPLE_CLICK    = "tripleClick";
 const SOUND_SESSION_FINISH  = "sessionFinish";
 const SOUND_BOXING_ROUND_START_BELL    = "boxingRoundStartBell";
 const SOUND_BOXING_ROUND_END_BELL      = "boxingRoundEndBell";
@@ -1571,9 +1558,6 @@ function computeSoundSpanSeconds(soundName) {
       return LONG_REST_START_TONE_DURATION_SECONDS;
     case SOUND_COUNTDOWN_CHORD:
       return COUNTDOWN_CHORD_DURATION_SECONDS;
-    case SOUND_TRIPLE_CLICK:
-      return computeRunSpanSeconds(TRIPLE_CLICK_COUNT, CLICK_REPEAT_SPACING_SECONDS,
-                                   CLICK_DURATION_SECONDS);
     case SOUND_SESSION_FINISH:
       return FINISH_CHORD_DURATION_SECONDS;
     case SOUND_BOXING_ROUND_START_BELL:
@@ -1660,12 +1644,6 @@ function buildCuesForPhase(phase, soundTheme) {
          that work is about to begin. */
       addCandidateBeforePhaseEnd(MUSICAL_WORK_APPROACHING_CLAPPER_LEAD_SECONDS,
                                  SOUND_CLAPPER, CUE_PRIORITY_COUNTDOWN_CHORD);
-    }
-
-    /* Long rests only: an earlier triple click. */
-    if (phase.kind === PHASE_LONG_REST) {
-      addCandidateBeforePhaseEnd(LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS,
-                                 SOUND_TRIPLE_CLICK, CUE_PRIORITY_LONG_REST_TRIPLE_CLICK);
     }
 
     /* Work intervals that are long enough: the clapper at the halfway
@@ -2347,7 +2325,7 @@ function scheduleBeep(startTime, frequencyHz, durationSeconds, waveform, peakGai
   oscillator.frequency.setValueAtTime(frequencyHz, startTime);
 
   /* Envelope: quick fade in, hold, fade out. The fade in is shortened for
-     very short sounds (clicks) so that it still fits, and the fade out is
+     very short sounds so that it still fits, and the fade out is
      limited to whatever remains after the fade in. */
   const HALF = 0.5;
   const attackSeconds = Math.min(TONE_ATTACK_SECONDS, durationSeconds * HALF);
@@ -2587,17 +2565,6 @@ function scheduleBoxingBuzzer(startTime) {
   for (const frequencyHz of BOXING_BUZZER_FREQUENCIES_HZ) {
     scheduleBeep(startTime, frequencyHz, BOXING_BUZZER_DURATION_SECONDS,
                  BOXING_BUZZER_WAVEFORM, BOXING_BUZZER_PEAK_GAIN_PER_VOICE);
-  }
-}
-
-/**
- * Schedule a run of identical clicks, CLICK_REPEAT_SPACING_SECONDS apart.
- */
-function scheduleClicks(startTime, clickCount) {
-  for (let clickIndex = 0; clickIndex < clickCount; clickIndex += 1) {
-    scheduleBeep(startTime + clickIndex * CLICK_REPEAT_SPACING_SECONDS,
-                 CLICK_FREQUENCY_HZ, CLICK_DURATION_SECONDS,
-                 CLICK_WAVEFORM, CLICK_PEAK_GAIN);
   }
 }
 
@@ -2852,7 +2819,6 @@ function scheduleSound(soundName, startTime, countdownChord) {
                         LONG_REST_START_TONE_DURATION_SECONDS);
       break;
     case SOUND_COUNTDOWN_CHORD: scheduleCountdownChord(startTime, countdownChord);               break;
-    case SOUND_TRIPLE_CLICK:    scheduleClicks(startTime, TRIPLE_CLICK_COUNT);                   break;
     case SOUND_SESSION_FINISH:  scheduleFinishChord(startTime);                                  break;
     case SOUND_BOXING_ROUND_START_BELL:
       scheduleBoxingBell(startTime, false);
