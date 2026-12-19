@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 42;
+const APP_VERSION_NUMBER = 43;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -789,11 +789,21 @@ function transposeFrequency(frequencyHz, semitones) {
   return frequencyHz * Math.pow(2, semitones / SEMITONES_PER_OCTAVE);
 }
 
+/* The melody of a progression may be moved further, on top of the
+   transposition that it shares with the chords: the number here is how
+   many additional semitones its notes are raised (or, if negative,
+   lowered). The nocturne's melody is raised an octave, so that it lies
+   clear above the chords instead of doubling their top notes. */
+const COUNTDOWN_MELODY_EXTRA_TRANSPOSITION_SEMITONES_BY_PROGRESSION = {
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: SEMITONES_PER_OCTAVE
+};
+
 /**
- * A copy of a countdown progression with every chord note and melody note
- * moved by the given number of semitones.
+ * A copy of a countdown progression with every chord note moved by the
+ * given number of semitones, and every melody note moved by that number
+ * plus melodyExtraSemitones.
  */
-function transposeCountdownProgression(progression, semitones) {
+function transposeCountdownProgression(progression, semitones, melodyExtraSemitones) {
   return progression.map(function (countdownChord) {
     const transposedChord = {
       leadSeconds: countdownChord.leadSeconds,
@@ -805,7 +815,8 @@ function transposeCountdownProgression(progression, semitones) {
       transposedChord.melody = countdownChord.melody.map(function (melodyNote) {
         return {
           offsetSeconds: melodyNote.offsetSeconds,
-          frequencyHz: transposeFrequency(melodyNote.frequencyHz, semitones),
+          frequencyHz: transposeFrequency(melodyNote.frequencyHz,
+                                          semitones + melodyExtraSemitones),
           durationSeconds: melodyNote.durationSeconds
         };
       });
@@ -818,7 +829,9 @@ function transposeCountdownProgression(progression, semitones) {
 const ACTIVE_COUNTDOWN_PROGRESSION = transposeCountdownProgression(
   COUNTDOWN_PROGRESSIONS[ACTIVE_COUNTDOWN_PROGRESSION_KEY],
   COUNTDOWN_TRANSPOSITION_SEMITONES_BY_PROGRESSION[ACTIVE_COUNTDOWN_PROGRESSION_KEY] ||
-    NO_TRANSPOSITION_SEMITONES);
+    NO_TRANSPOSITION_SEMITONES,
+  COUNTDOWN_MELODY_EXTRA_TRANSPOSITION_SEMITONES_BY_PROGRESSION[
+    ACTIVE_COUNTDOWN_PROGRESSION_KEY] || NO_TRANSPOSITION_SEMITONES);
 /* Each chord sounds for this long, the last part of which is a fade out. */
 const COUNTDOWN_CHORD_DURATION_SECONDS      = 0.85;
 const COUNTDOWN_CHORD_RELEASE_SECONDS       = 0.30;
