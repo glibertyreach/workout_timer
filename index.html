@@ -144,6 +144,9 @@
   }
 
   .stepper button {
+    /* A long press must not open Safari's callout menu or select text,
+       because holding these buttons is a control gesture. */
+    -webkit-touch-callout: none;
     width: var(--stepper-button-size);
     height: var(--stepper-button-size);
     font-size: 1.8rem;
@@ -157,6 +160,12 @@
   #session-total-preview {
     margin: 0.4rem 0;
     font-size: 1.05rem;
+    color: var(--color-text-muted);
+  }
+
+  #setup-hint {
+    margin: 0.4rem 0;
+    font-size: 0.9rem;
     color: var(--color-text-muted);
   }
 
@@ -190,7 +199,8 @@
   /* The countdown is sized from the viewport width so it fills the screen
      and can be read from about two meters away. */
   #countdown-display {
-    font-size: 34vw;
+    /* Sized so that five characters ("10:00") fit across the screen. */
+    font-size: 30vw;
     font-weight: 800;
     line-height: 1;
     font-variant-numeric: tabular-nums;
@@ -258,6 +268,8 @@
     <h1>Interval Timer</h1>
     <div id="setting-rows"></div>
     <div id="session-total-preview"></div>
+    <div id="setup-hint">Hold + or &minus; on a time to jump by whole minutes.
+      To type a time, enter seconds (90) or minutes and seconds (1:30 or 1.30).</div>
     <button id="voice-toggle-button" type="button">Turn voice control on</button>
   </section>
 
@@ -294,19 +306,34 @@
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
+const MINUTES_PER_HOUR = 60;
 
 /* ---- The user-set values --------------------------------------------- */
-/* Each entry describes one row of the setup view. The defaults reproduce
+/* Each entry describes one row of the setup view. isDuration marks the
+   rows that hold a time: those are stored in seconds, shown as
+   minutes:seconds, and jump by whole minutes when a button is held. The
+   other rows are plain counts. The defaults reproduce
    the worked example: 5 rounds of 40 s work / 20 s rest, 2 min long rest,
    3 blocks, which totals 18 minutes. */
 const SETTING_FIELDS = [
-  { key: "workSeconds",     label: "Work (seconds)",      defaultValue: 40,  minimum: 1, maximum: 3600, stepSize: 5 },
-  { key: "restSeconds",     label: "Rest (seconds)",      defaultValue: 20,  minimum: 0, maximum: 3600, stepSize: 5 },
-  { key: "roundsPerBlock",  label: "Rounds per block",    defaultValue: 5,   minimum: 1, maximum: 99,   stepSize: 1 },
-  { key: "longRestSeconds", label: "Long rest (seconds)", defaultValue: 120, minimum: 0, maximum: 3600, stepSize: 10 },
-  { key: "blockCount",      label: "Blocks",              defaultValue: 3,   minimum: 1, maximum: 99,   stepSize: 1 },
-  { key: "getReadySeconds", label: "Get ready (seconds)", defaultValue: 10,  minimum: 0, maximum: 120,  stepSize: 1 }
+  { key: "workSeconds",     label: "Work",             isDuration: true,  defaultValue: 40,  minimum: 1, maximum: 3600, stepSize: 5 },
+  { key: "restSeconds",     label: "Rest",             isDuration: true,  defaultValue: 20,  minimum: 0, maximum: 3600, stepSize: 5 },
+  { key: "roundsPerBlock",  label: "Rounds per block", isDuration: false, defaultValue: 5,   minimum: 1, maximum: 99,   stepSize: 1 },
+  { key: "longRestSeconds", label: "Long rest",        isDuration: true,  defaultValue: 120, minimum: 0, maximum: 3600, stepSize: 10 },
+  { key: "blockCount",      label: "Blocks",           isDuration: false, defaultValue: 3,   minimum: 1, maximum: 99,   stepSize: 1 },
+  { key: "getReadySeconds", label: "Get ready",        isDuration: true,  defaultValue: 10,  minimum: 0, maximum: 120,  stepSize: 1 }
 ];
+
+/* ---- Press-and-hold on the plus and minus buttons --------------------- */
+/* A tap changes a value by its stepSize. Keeping the button pressed for
+   this long switches to the fast mode instead. */
+const STEPPER_HOLD_DELAY_MS = 600;
+/* In the fast mode, the value changes again this often while the button
+   stays pressed. */
+const STEPPER_HOLD_REPEAT_INTERVAL_MS = 450;
+/* In the fast mode a time moves to the next multiple of this many seconds
+   (the next whole minute) in the direction of the button. */
+const STEPPER_HOLD_DURATION_GRID_SECONDS = 60;
 
 /* Key under which the last-used values are remembered in localStorage. */
 const SETTINGS_STORAGE_KEY = "intervalTimer.settings.v1";
@@ -731,25 +758,53 @@ function findPhaseAtTime(schedule, elapsedSeconds) {
 }
 
 /**
- * Format a number of seconds for display. Under one minute the bare number
- * of seconds is shown ("40"); otherwise minutes and seconds ("2:00").
- * The value is rounded UP, so a countdown shows "1" during its final
- * second and never shows "0" while time remains.
+ * Round a possibly fractional number of seconds UP to whole seconds, so a
+ * countdown shows "0:01" during its final second and never shows "0:00"
+ * while time remains.
  */
-function formatDuration(totalSeconds) {
-  const wholeSeconds = Math.max(0, Math.ceil(totalSeconds - TIME_COMPARISON_EPSILON_SECONDS));
-  if (wholeSeconds < SECONDS_PER_MINUTE) {
-    return String(wholeSeconds);
-  }
-  const minutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
-  const seconds = wholeSeconds % SECONDS_PER_MINUTE;
-  const TWO_DIGIT_WIDTH = 2;
-  return minutes + ":" + String(seconds).padStart(TWO_DIGIT_WIDTH, "0");
+function roundUpToWholeSeconds(totalSeconds) {
+  return Math.max(0, Math.ceil(totalSeconds - TIME_COMPARISON_EPSILON_SECONDS));
 }
 
 /**
- * Force a raw input value into the legal range of a setting field, as a
- * whole number. Unreadable input falls back to the field's default.
+ * Left-pad a whole number with a zero to two digits: 5 becomes "05".
+ */
+function padToTwoDigits(wholeNumber) {
+  const TWO_DIGIT_WIDTH = 2;
+  return String(wholeNumber).padStart(TWO_DIGIT_WIDTH, "0");
+}
+
+/**
+ * Format a time as minutes:seconds, always with the colon: 40 s is "0:40",
+ * 120 s is "2:00". The minutes are never converted to hours, so an hour is
+ * "60:00". Used for a single interval and for the setup fields.
+ */
+function formatMinutesAndSeconds(totalSeconds) {
+  const wholeSeconds = roundUpToWholeSeconds(totalSeconds);
+  const minutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
+  const seconds = wholeSeconds % SECONDS_PER_MINUTE;
+  return minutes + ":" + padToTwoDigits(seconds);
+}
+
+/**
+ * Format a whole-session time. Below one hour this is minutes:seconds
+ * ("18:00"); from one hour up it is hours:minutes:seconds ("1:05:00").
+ */
+function formatSessionDuration(totalSeconds) {
+  const wholeSeconds = roundUpToWholeSeconds(totalSeconds);
+  const totalMinutes = Math.floor(wholeSeconds / SECONDS_PER_MINUTE);
+  if (totalMinutes < MINUTES_PER_HOUR) {
+    return formatMinutesAndSeconds(wholeSeconds);
+  }
+  const hours = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+  const minutes = totalMinutes % MINUTES_PER_HOUR;
+  const seconds = wholeSeconds % SECONDS_PER_MINUTE;
+  return hours + ":" + padToTwoDigits(minutes) + ":" + padToTwoDigits(seconds);
+}
+
+/**
+ * Force a number into the legal range of a setting field, as a whole
+ * number. A value that is not a finite number falls back to the default.
  */
 function sanitizeSettingValue(field, rawValue) {
   const parsedValue = Math.round(Number(rawValue));
@@ -757,6 +812,57 @@ function sanitizeSettingValue(field, rawValue) {
     return field.defaultValue;
   }
   return Math.min(field.maximum, Math.max(field.minimum, parsedValue));
+}
+
+/**
+ * Turn the text of a setup field into its numeric value (seconds for a
+ * time, a plain count otherwise), sanitized.
+ *
+ * A time may be typed in two ways:
+ *   "90"             a bare number is taken as seconds;
+ *   "1:30" or "1.30" minutes and seconds. The period is accepted as a
+ *                    separator because the iPhone's numeric keypad has a
+ *                    period but no colon.
+ * Text that cannot be read falls back to the field's default.
+ */
+function parseSettingText(field, text) {
+  const trimmedText = String(text).trim();
+  const minutesAndSecondsMatch = /^(\d*)[:.](\d*)$/.exec(trimmedText);
+
+  if (field.isDuration && minutesAndSecondsMatch !== null) {
+    /* An empty part counts as zero, so ":30" and "2:" are both accepted. */
+    const minutes = Number(minutesAndSecondsMatch[1] || 0);
+    const seconds = Number(minutesAndSecondsMatch[2] || 0);
+    return sanitizeSettingValue(field, minutes * SECONDS_PER_MINUTE + seconds);
+  }
+  if (trimmedText === "") {
+    return field.defaultValue;
+  }
+  return sanitizeSettingValue(field, trimmedText);
+}
+
+/**
+ * The text shown in a setup field for a given numeric value.
+ */
+function formatSettingValue(field, value) {
+  return field.isDuration ? formatMinutesAndSeconds(value) : String(value);
+}
+
+/**
+ * The value a field takes when its plus or minus button is HELD.
+ * A time jumps to the next whole minute in the direction of the button
+ * (from 0:40, plus gives 1:00 and then 2:00; minus gives 0:00). A count
+ * simply repeats its ordinary step. stepDirection is +1 or -1.
+ */
+function computeHeldStepValue(field, currentValue, stepDirection) {
+  if (!field.isDuration) {
+    return sanitizeSettingValue(field, currentValue + stepDirection * field.stepSize);
+  }
+  const gridSeconds = STEPPER_HOLD_DURATION_GRID_SECONDS;
+  const nextValue = (stepDirection > 0)
+    ? (Math.floor(currentValue / gridSeconds) + 1) * gridSeconds
+    : (Math.ceil(currentValue / gridSeconds) - 1) * gridSeconds;
+  return sanitizeSettingValue(field, nextValue);
 }
 
 
@@ -829,7 +935,7 @@ function saveSettings(settings) {
 function readSettingsFromInputs() {
   const settings = {};
   for (const field of SETTING_FIELDS) {
-    settings[field.key] = sanitizeSettingValue(field, settingInputs[field.key].value);
+    settings[field.key] = parseSettingText(field, settingInputs[field.key].value);
   }
   return settings;
 }
@@ -840,13 +946,13 @@ function readSettingsFromInputs() {
 function updateSessionTotalPreview() {
   const schedule = buildSessionSchedule(readSettingsFromInputs());
   elements.sessionTotalPreview.textContent =
-    "Session total: " + formatDuration(computeSessionLengthSeconds(schedule)) +
+    "Session total: " + formatSessionDuration(computeSessionLengthSeconds(schedule)) +
     " (excludes get-ready)";
 }
 
 /**
  * Create one row of the setup view per entry in SETTING_FIELDS: a label,
- * a minus button, a number input, and a plus button.
+ * a minus button, a text field, and a plus button.
  */
 function buildSetupRows(initialSettings) {
   for (const field of SETTING_FIELDS) {
@@ -857,36 +963,96 @@ function buildSetupRows(initialSettings) {
     label.textContent = field.label;
     label.htmlFor = "setting-" + field.key;
 
+    /* A text field, not a number field, because a time is shown with a
+       colon. The decimal keypad offers digits and a period on the iPhone;
+       the numeric keypad (digits only) is enough for a count. */
     const input = document.createElement("input");
     input.id = "setting-" + field.key;
-    input.type = "number";
-    input.inputMode = "numeric";   /* numeric keypad on the iPhone */
-    input.min = String(field.minimum);
-    input.max = String(field.maximum);
-    input.value = String(initialSettings[field.key]);
+    input.type = "text";
+    input.inputMode = field.isDuration ? "decimal" : "numeric";
+    input.autocomplete = "off";
+    input.value = formatSettingValue(field, initialSettings[field.key]);
     settingInputs[field.key] = input;
 
-    /* Build a minus or plus button that changes the value by one step. */
+    /* Replace the field's value, redisplay it, and refresh the total. */
+    function setFieldValue(newValue) {
+      input.value = formatSettingValue(field, newValue);
+      updateSessionTotalPreview();
+    }
+
+    /* Build a minus or plus button. A tap changes the value by one step;
+       holding the button switches to the fast mode (whole minutes for a
+       time), which repeats for as long as the button stays pressed. */
     function createStepButton(buttonText, stepDirection) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = buttonText;
       button.setAttribute("aria-label", buttonText + " " + field.label);
+
+      let holdDelayTimeoutHandle = null;
+      let holdRepeatIntervalHandle = null;
+      /* True once the current press has turned into a hold. The click
+         event that follows the release of a hold must then be ignored. */
+      let pressBecameHold = false;
+
+      /* One fast-mode change. */
+      function applyHeldStep() {
+        setFieldValue(computeHeldStepValue(
+          field, parseSettingText(field, input.value), stepDirection));
+      }
+
+      /* Stop waiting for, or repeating, the fast mode. */
+      function cancelHold() {
+        window.clearTimeout(holdDelayTimeoutHandle);
+        window.clearInterval(holdRepeatIntervalHandle);
+        holdDelayTimeoutHandle = null;
+        holdRepeatIntervalHandle = null;
+      }
+
+      button.addEventListener("pointerdown", function () {
+        cancelHold();
+        pressBecameHold = false;
+        holdDelayTimeoutHandle = window.setTimeout(function () {
+          pressBecameHold = true;
+          applyHeldStep();
+          holdRepeatIntervalHandle =
+            window.setInterval(applyHeldStep, STEPPER_HOLD_REPEAT_INTERVAL_MS);
+        }, STEPPER_HOLD_DELAY_MS);
+      });
+
+      /* The press ends when the finger lifts, slides off the button, or
+         the system takes the touch away. */
+      button.addEventListener("pointerup", cancelHold);
+      button.addEventListener("pointerleave", cancelHold);
+      button.addEventListener("pointercancel", cancelHold);
+
+      /* A long press must not open a context menu. */
+      button.addEventListener("contextmenu", function (contextMenuEvent) {
+        contextMenuEvent.preventDefault();
+      });
+
+      /* An ordinary tap (also a keyboard activation): one normal step. */
       button.addEventListener("click", function () {
-        const currentValue = sanitizeSettingValue(field, input.value);
-        input.value = String(
-          sanitizeSettingValue(field, currentValue + stepDirection * field.stepSize));
-        updateSessionTotalPreview();
+        if (pressBecameHold) {
+          pressBecameHold = false;
+          return;
+        }
+        setFieldValue(sanitizeSettingValue(
+          field, parseSettingText(field, input.value) + stepDirection * field.stepSize));
       });
       return button;
     }
 
-    /* When the user finishes typing, snap the value into its legal range. */
+    /* When the user finishes typing, redisplay the value in its standard
+       form and within its legal range. */
     input.addEventListener("change", function () {
-      input.value = String(sanitizeSettingValue(field, input.value));
-      updateSessionTotalPreview();
+      setFieldValue(parseSettingText(field, input.value));
     });
     input.addEventListener("input", updateSessionTotalPreview);
+    /* Select the whole value on focus, so typing replaces it. */
+    input.addEventListener("focus", function () {
+      input.select();
+    });
 
     const STEP_DOWN = -1;
     const STEP_UP = 1;
@@ -1406,7 +1572,7 @@ function renderTimerDisplay(elapsedSeconds) {
   if (timer.state === STATE_FINISHED) {
     elements.body.dataset.phase = "finished";
     elements.phaseLabel.textContent = "Done";
-    elements.countdownDisplay.textContent = formatDuration(0);
+    elements.countdownDisplay.textContent = formatMinutesAndSeconds(0);
     elements.progressLine.textContent = "Session complete";
     elements.totalRemainingLine.textContent = "";
     return;
@@ -1419,7 +1585,8 @@ function renderTimerDisplay(elapsedSeconds) {
 
   elements.body.dataset.phase = phase.kind;
   elements.phaseLabel.textContent = PHASE_LABEL_TEXT[phase.kind];
-  elements.countdownDisplay.textContent = formatDuration(phase.endSeconds - elapsedSeconds);
+  elements.countdownDisplay.textContent =
+    formatMinutesAndSeconds(phase.endSeconds - elapsedSeconds);
   elements.progressLine.textContent =
     "Round " + phase.roundNumber + " of " + timer.roundsPerBlock +
     "  \u00b7  Block " + phase.blockNumber + " of " + timer.blockCount;
@@ -1428,7 +1595,8 @@ function renderTimerDisplay(elapsedSeconds) {
      get-ready it holds at the full session length. */
   const sessionElapsedSeconds = Math.max(0, elapsedSeconds - timer.getReadyLengthSeconds);
   elements.totalRemainingLine.textContent =
-    "Session remaining " + formatDuration(timer.sessionLengthSeconds - sessionElapsedSeconds);
+    "Session remaining " +
+    formatSessionDuration(timer.sessionLengthSeconds - sessionElapsedSeconds);
 }
 
 /**
