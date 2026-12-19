@@ -88,6 +88,15 @@
     /* Stop Safari from zooming on a double tap of a button. */
     touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
+    /* Make a tap ANYWHERE on the page count as a click. Safari on the
+       iPhone grants the request to keep the screen awake only after a
+       real tap, and it treats a tap as a click only on something it
+       considers clickable; "cursor: pointer" is what marks the whole page
+       as clickable. Without it, a tap on an empty part of the page does
+       nothing. The second line removes the grey flash that Safari would
+       otherwise draw over the page at every such tap. */
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
   }
 
   body {
@@ -413,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 30;
+const APP_VERSION_NUMBER = 31;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
