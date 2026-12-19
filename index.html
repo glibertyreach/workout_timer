@@ -25,8 +25,9 @@
     - A tone at the start of every interval.
     - A pure tone at the halfway point of each work interval.
     - A countdown at the end of every interval (work, rest, long rest,
-      get ready): five chords, descending from G major to C major at
-      middle C, one at each of 5, 4, 3, 2, and 1 s before the end.
+      get ready): a five-chord jazz turnaround, Em7, A7(b9), D9, G9sus4,
+      C6/9, one chord at each of 5, 4, 3, 2, and 1 s before the end. The
+      suspended fourth chord resolves onto the final C chord.
     - A triple click 10 s before the end of a long rest.
     - When an interval is too short for all of its cues, the less
       important cues are dropped so that no two sounds overlap.
@@ -361,26 +362,39 @@ const PHASE_LABEL_TEXT = {
 /* ---- When the click cues fire ---------------------------------------- */
 /* Fraction of a work interval at which the midpoint tone sounds. */
 const WORK_MIDPOINT_FRACTION = 0.5;
-/* End-of-interval countdown, used by every kind of interval: five chords
-   whose roots step down the C major scale from G4 to C4 (middle C). Each
-   chord is the triad that the scale itself builds on that root, so the
-   progression is G major, F major, E minor, D minor, C major (V, IV, iii,
-   ii, I) and comes to rest on C major at middle C.
+/* End-of-interval countdown, used by every kind of interval: a five-chord
+   jazz turnaround in C major, iii7 - VI7(b9) - II9 - V9sus4 - I6/9.
+
+   The fourth chord is the suspension: G9sus4 holds a C (the fourth above
+   its root G) in place of the chord's third, and carries an F. On the
+   final chord the bass falls from G to C and the F falls a semitone to E,
+   the third of C. That pair of movements is the resolution.
+
+   Within each chord the first pitch is the bass note and the rest are the
+   upper voices, written low to high. The upper voices move mostly by step
+   from chord to chord, and the top voice descends B, B flat, A, A, G.
+
    leadSeconds is "seconds before the interval ends" at which the chord
    starts; frequenciesHz are its notes in equal temperament (A4 = 440 Hz). */
 const INTERVAL_ENDING_COUNTDOWN_CHORDS = [
-  { leadSeconds: 5, frequenciesHz: [392.00, 493.88, 587.33] },   /* G major: G4 B4 D5 */
-  { leadSeconds: 4, frequenciesHz: [349.23, 440.00, 523.25] },   /* F major: F4 A4 C5 */
-  { leadSeconds: 3, frequenciesHz: [329.63, 392.00, 493.88] },   /* E minor: E4 G4 B4 */
-  { leadSeconds: 2, frequenciesHz: [293.66, 349.23, 440.00] },   /* D minor: D4 F4 A4 */
-  { leadSeconds: 1, frequenciesHz: [261.63, 329.63, 392.00] }    /* C major: C4 E4 G4 */
+  /* Em7:     E3 | D4 G4 B4 */
+  { leadSeconds: 5, frequenciesHz: [164.81, 293.66, 392.00, 493.88] },
+  /* A7(b9):  A3 | C#4 G4 Bb4 */
+  { leadSeconds: 4, frequenciesHz: [220.00, 277.18, 392.00, 466.16] },
+  /* D9:      D3 | C4 E4 F#4 A4 */
+  { leadSeconds: 3, frequenciesHz: [146.83, 261.63, 329.63, 369.99, 440.00] },
+  /* G9sus4:  G3 | C4 D4 F4 A4   (the suspension) */
+  { leadSeconds: 2, frequenciesHz: [196.00, 261.63, 293.66, 349.23, 440.00] },
+  /* C6/9:    C3 | A3 D4 E4 G4   (the resolution) */
+  { leadSeconds: 1, frequenciesHz: [130.81, 220.00, 293.66, 329.63, 392.00] }
 ];
-/* Each chord sounds for this long, the last part of which is a fade out.
-   The per-note gain is low because the notes of a chord add together. */
-const COUNTDOWN_CHORD_DURATION_SECONDS      = 0.45;
-const COUNTDOWN_CHORD_RELEASE_SECONDS       = 0.20;
+/* Each chord sounds for this long, the last part of which is a fade out. */
+const COUNTDOWN_CHORD_DURATION_SECONDS      = 0.60;
+const COUNTDOWN_CHORD_RELEASE_SECONDS       = 0.30;
 const COUNTDOWN_CHORD_WAVEFORM              = "triangle";
-const COUNTDOWN_CHORD_PEAK_GAIN_PER_NOTE    = 0.33;
+/* Loudness of a whole chord. It is shared equally among the chord's notes,
+   so a five-note chord is no louder than a four-note chord. */
+const COUNTDOWN_CHORD_TOTAL_PEAK_GAIN       = 1.0;
 /* The triple click sounds this long before the end of a long rest. */
 const LONG_REST_ENDING_TRIPLE_CLICK_LEAD_SECONDS = 10;
 
@@ -422,7 +436,7 @@ const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
 const TRIPLE_CLICK_COUNT                = 3;
 
 /* Finish chord: a C major triad (C5, E5, G5) sounded together and left
-   to fade. It is the chord the countdown ends on, one octave higher. The soft triangle waveform and the long fade keep it plain. The
+   to fade. It is a plain triad on the root the countdown resolves to. The soft triangle waveform and the long fade keep it plain. The
    per-note gain is low because the three notes add together. */
 const FINISH_CHORD_FREQUENCIES_HZ       = [523.25, 659.25, 783.99];
 const FINISH_CHORD_DURATION_SECONDS     = 1.50;
@@ -1222,8 +1236,9 @@ function scheduleChord(startTime, frequenciesHz, durationSeconds, waveform,
  * Schedule one chord of the end-of-interval countdown progression.
  */
 function scheduleCountdownChord(startTime, frequenciesHz) {
+  const peakGainPerNote = COUNTDOWN_CHORD_TOTAL_PEAK_GAIN / frequenciesHz.length;
   scheduleChord(startTime, frequenciesHz, COUNTDOWN_CHORD_DURATION_SECONDS,
-                COUNTDOWN_CHORD_WAVEFORM, COUNTDOWN_CHORD_PEAK_GAIN_PER_NOTE,
+                COUNTDOWN_CHORD_WAVEFORM, peakGainPerNote,
                 COUNTDOWN_CHORD_RELEASE_SECONDS);
 }
 
