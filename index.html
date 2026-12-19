@@ -411,7 +411,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 26;
+const APP_VERSION_NUMBER = 27;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -535,8 +535,12 @@ const COUNTDOWN_PROGRESSION_BALLAD        = "ballad";
 const COUNTDOWN_PROGRESSION_ALTERED_JAZZ  = "alteredJazz";
 const COUNTDOWN_PROGRESSIONS = {
 
-  /* "Nocturne": the darkest of the set. It is in C minor and sits about
-     an octave lower than the others:
+  /* "Nocturne": the darkest of the set. It is WRITTEN here in C minor,
+     about an octave lower than the others, and every pitch named in these
+     comments is the written one. It is PLAYED higher: see
+     COUNTDOWN_TRANSPOSITION_SEMITONES_BY_PROGRESSION below, which moves
+     the whole progression, chords and melody alike, up by a fixed number
+     of semitones (to F minor at present).
          bVImaj7 - iv9 - ii half-diminished - V7(b9) - i (added 9th).
 
      Nothing in it is bright. The fourth chord carries the tension, and
@@ -666,6 +670,66 @@ const COUNTDOWN_PROGRESSIONS = {
    COUNTDOWN_PROGRESSION_CADENCE, COUNTDOWN_PROGRESSION_BALLAD or
    COUNTDOWN_PROGRESSION_ALTERED_JAZZ. */
 const ACTIVE_COUNTDOWN_PROGRESSION_KEY = COUNTDOWN_PROGRESSION_NOCTURNE;
+
+/* Transposition. A progression may be played higher or lower than it is
+   written above, without retyping its pitches: the number here is how many
+   semitones every one of its notes (chords and melody) is moved, positive
+   for up. A progression without an entry is played as written.
+   The nocturne is moved up a perfect fourth (5 semitones), from C minor
+   to F minor, because its written pitch sounded muddy. */
+const SEMITONES_PER_OCTAVE = 12;
+const NO_TRANSPOSITION_SEMITONES = 0;
+const COUNTDOWN_TRANSPOSITION_SEMITONES_BY_PROGRESSION = {
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: 5
+};
+/* The finish chord of the session is written as a C major triad (see
+   FINISH_CHORD_WRITTEN_FREQUENCIES_HZ). It must stand on the note the
+   active countdown resolves to, or it sounds unfinished, so it is moved
+   to the same key as that countdown. For the nocturne that is F: reached
+   by going DOWN a fifth (7 semitones) rather than up a fourth, which
+   keeps the chord out of a shrill register. */
+const FINISH_CHORD_TRANSPOSITION_SEMITONES_BY_PROGRESSION = {
+  [COUNTDOWN_PROGRESSION_NOCTURNE]: -7
+};
+
+/**
+ * The frequency that lies the given number of equal-tempered semitones
+ * above (or, if negative, below) the given frequency.
+ */
+function transposeFrequency(frequencyHz, semitones) {
+  return frequencyHz * Math.pow(2, semitones / SEMITONES_PER_OCTAVE);
+}
+
+/**
+ * A copy of a countdown progression with every chord note and melody note
+ * moved by the given number of semitones.
+ */
+function transposeCountdownProgression(progression, semitones) {
+  return progression.map(function (countdownChord) {
+    const transposedChord = {
+      leadSeconds: countdownChord.leadSeconds,
+      frequenciesHz: countdownChord.frequenciesHz.map(function (frequencyHz) {
+        return transposeFrequency(frequencyHz, semitones);
+      })
+    };
+    if (countdownChord.melody) {
+      transposedChord.melody = countdownChord.melody.map(function (melodyNote) {
+        return {
+          offsetSeconds: melodyNote.offsetSeconds,
+          frequencyHz: transposeFrequency(melodyNote.frequencyHz, semitones),
+          durationSeconds: melodyNote.durationSeconds
+        };
+      });
+    }
+    return transposedChord;
+  });
+}
+
+/* The progression that is actually played: the active one, transposed. */
+const ACTIVE_COUNTDOWN_PROGRESSION = transposeCountdownProgression(
+  COUNTDOWN_PROGRESSIONS[ACTIVE_COUNTDOWN_PROGRESSION_KEY],
+  COUNTDOWN_TRANSPOSITION_SEMITONES_BY_PROGRESSION[ACTIVE_COUNTDOWN_PROGRESSION_KEY] ||
+    NO_TRANSPOSITION_SEMITONES);
 /* Each chord sounds for this long, the last part of which is a fade out. */
 const COUNTDOWN_CHORD_DURATION_SECONDS      = 0.85;
 const COUNTDOWN_CHORD_RELEASE_SECONDS       = 0.30;
@@ -817,10 +881,20 @@ const CLICK_DURATION_SECONDS            = 0.03;
 const CLICK_REPEAT_SPACING_SECONDS      = 0.14;
 const TRIPLE_CLICK_COUNT                = 3;
 
-/* Finish chord: a C major triad (C5, E5, G5) sounded together and left
-   to fade. It is a plain triad on the root the countdown resolves to. The soft triangle waveform and the long fade keep it plain. The
-   per-note gain is low because the three notes add together. */
-const FINISH_CHORD_FREQUENCIES_HZ       = [523.25, 659.25, 783.99];
+/* Finish chord: a major triad sounded together and left to fade. It is
+   written as C major (C5, E5, G5) and then moved to the key of the active
+   countdown progression, so that it is a plain triad on the root that the
+   countdown resolves to. The soft triangle waveform and the long fade
+   keep it plain. The per-note gain is low because the three notes add
+   together. */
+const FINISH_CHORD_WRITTEN_FREQUENCIES_HZ = [523.25, 659.25, 783.99];
+const FINISH_CHORD_FREQUENCIES_HZ = FINISH_CHORD_WRITTEN_FREQUENCIES_HZ.map(
+  function (frequencyHz) {
+    return transposeFrequency(
+      frequencyHz,
+      FINISH_CHORD_TRANSPOSITION_SEMITONES_BY_PROGRESSION[ACTIVE_COUNTDOWN_PROGRESSION_KEY] ||
+        NO_TRANSPOSITION_SEMITONES);
+  });
 const FINISH_CHORD_DURATION_SECONDS     = 1.50;
 const FINISH_CHORD_RELEASE_SECONDS      = 0.90;
 const FINISH_CHORD_WAVEFORM             = "triangle";
@@ -1123,7 +1197,7 @@ function buildCuesForPhase(phase, soundTheme) {
     if (phase.kind === PHASE_WORK) {
       /* End of a work interval: the chord progression, one chord per
          second. */
-      for (const countdownChord of COUNTDOWN_PROGRESSIONS[ACTIVE_COUNTDOWN_PROGRESSION_KEY]) {
+      for (const countdownChord of ACTIVE_COUNTDOWN_PROGRESSION) {
         addCandidateBeforePhaseEnd(countdownChord.leadSeconds, SOUND_COUNTDOWN_CHORD,
                                    CUE_PRIORITY_COUNTDOWN_CHORD, countdownChord);
       }
