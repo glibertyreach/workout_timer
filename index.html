@@ -422,7 +422,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 31;
+const APP_VERSION_NUMBER = 32;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -442,7 +442,7 @@ const SETTING_FIELDS = [
   { key: "roundsPerBlock",  label: "Rounds per block", isDuration: false, defaultValue: 5,   minimum: 1, maximum: 99,   stepSize: 1 },
   { key: "longRestSeconds", label: "Long rest",        isDuration: true,  defaultValue: 120, minimum: 0, maximum: 3600, stepSize: 10 },
   { key: "blockCount",      label: "Blocks",           isDuration: false, defaultValue: 3,   minimum: 1, maximum: 99,   stepSize: 1 },
-  { key: "getReadySeconds", label: "Get ready",        isDuration: true,  defaultValue: 10,  minimum: 0, maximum: 120,  stepSize: 1 }
+  { key: "getReadySeconds", label: "Get ready",        isDuration: true,  defaultValue: 10,  minimum: 0, maximum: 120,  stepSize: 5 }
 ];
 
 /* ---- Press-and-hold on the plus and minus buttons --------------------- */
