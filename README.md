@@ -277,6 +277,7 @@ Nothing was found.
 | Check | Result |
 |---|---|
 | Network requests while loading the page and running a complete short session (preset change, sound set change, start, pause, resume, finish, stop), recorded by an automated browser | One request only: the page itself. Nothing else was fetched or sent. |
+| Independent scan of the published page by [urlscan.io](https://urlscan.io/result/01a290cf-c326-72f2-b4b2-77f098ff8e41/), which loads the page in its own browser and records what happens | Two requests, both to the address the app is published at: the page itself, and the browser's own automatic request for a site icon (there is none, so the answer was "not found"). One domain contacted, no cookies, no links leaving the page, no redirects. The file it received was byte for byte the Version 53 file in this repository. urlscan.io's verdict: "No classification", meaning nothing was flagged. |
 | Cookies | None set |
 | Data stored in the browser | One entry, holding the two presets |
 | Search of the source for every common way a page can reach the network or load outside code (fetch, XMLHttpRequest, WebSocket, sendBeacon, external scripts, style sheets, images, frames, cookies, eval) | No matches. No web address appears anywhere in the file. |
@@ -286,10 +287,15 @@ What this check does not cover:
 - It was run in Chromium, not Safari, and without voice control turned on.
   With voice control on, the browser's own speech recognition handles the
   audio, as described above; no check of the page can observe that.
-- It was run by the app's author, not by an independent party. Anyone can
-  repeat it: the app is a single file with no dependencies, and a public
-  scanner such as [urlscan.io](https://urlscan.io/) will list every request
-  the page makes.
+- Apart from the urlscan.io scan, it was run by the app's author, not by an
+  independent party. Anyone can repeat it: the app is a single file with no
+  dependencies, and a public scanner such as urlscan.io will list every
+  request the page makes.
+- The urlscan.io scan loads the page and watches it; it does not press
+  Start or run a session.
+- A browser may make requests of its own to the publishing address that
+  the page does not ask for, such as the request for a site icon noted
+  above. Safari may ask for other icon files in the same way.
 - It describes the version named above. Later versions may differ.
 
 ## For anyone reading the code
