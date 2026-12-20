@@ -296,7 +296,13 @@ What this check does not cover:
 - A browser may make requests of its own to the publishing address that
   the page does not ask for, such as the request for a site icon noted
   above. Safari may ask for other icon files in the same way.
-- It describes the version named above. Later versions may differ.
+- It describes the version named above. Later versions may differ. One
+  difference is known: since Version 55 the page carries its own icon,
+  drawn inside the file, so that a browser has no need to ask for a site
+  icon. In a check with Chromium the icon request no longer occurred;
+  Safari was not checked. The icon's drawing names the standard
+  `http://www.w3.org/2000/svg` format identifier, which is the one web
+  address in the file; it is a name, and is not fetched.
 
 ## For anyone reading the code
 

@@ -4,6 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Interval Timer</title>
+<!-- The page's icon, written into the page itself as a small drawing (a
+     stopwatch face: a ring with one hand). Without a declared icon a
+     browser asks the server for a file named favicon.ico on its own; with
+     this line it has no need to. The address is a "data:" address, so the
+     drawing is read from this line and nothing is fetched. In it, %23
+     stands for the "#" that begins a color. -->
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='12' fill='%23101418' stroke='%232f9e5b' stroke-width='4'/%3E%3Cpath d='M16 16V9' stroke='%23ffffff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 
 <!--
   Nested interval timer for iPhone Safari.
@@ -533,7 +540,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 54;
+const APP_VERSION_NUMBER = 55;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
