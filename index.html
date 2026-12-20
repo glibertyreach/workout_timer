@@ -84,6 +84,8 @@
     /* Sizes of the touch targets. Large, for sweaty hands at arm's length. */
     --control-button-height:      5.5rem;
     --stepper-button-size:        2.7rem;
+    /* Space to the left and right of the label in an other-audio button. */
+    --other-audio-button-side-padding: 0.55rem;
     /* The round voice button: its diameter, and the color and thickness
        of the diagonal bar drawn across it while voice control is off. */
     --voice-button-diameter:      3.9rem;
@@ -255,6 +257,14 @@
     background: var(--color-panel);
     border: 1px solid rgba(255, 255, 255, 0.3);
     border-radius: 0.5rem;
+  }
+
+  /* The other-audio choice has more buttons than the others, so its
+     buttons are as narrow as their labels allow. */
+  #other-audio-choices button {
+    min-width: 0;
+    padding: 0 var(--other-audio-button-side-padding);
+    font-size: 0.95rem;
   }
 
   .choice-group button[aria-pressed="true"] {
@@ -548,7 +558,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 56;
+const APP_VERSION_NUMBER = 57;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -608,14 +618,30 @@ const LEGACY_SETTINGS_STORAGE_KEY = "intervalTimer.settings.v1";
      "mix"    the timer's sounds are played on top of the other app's
               sound. In exchange the silent switch also silences the timer.
    audioSessionType is the name Safari's Audio Session API gives to each
-   behavior. */
-const OTHER_AUDIO_PAUSE = "pause";
-const OTHER_AUDIO_MIX   = "mix";
+   behavior.
+
+   EXPERIMENT: it is not yet known which request, if any, makes an iPhone
+   mix. Until that is settled there are three "mix" choices, each asking
+   Safari in a different way, so that they can be compared on a phone:
+     Mix A  "ambient":   the kind documented as playing over other sound
+     Mix B  "auto":      Safari decides; sound made only by Web Audio, as
+                         here, is documented to be treated as ambient
+     Mix C  "transient": the kind meant for short notification sounds
+   Once one is found to work, the other two are to be removed. */
+const OTHER_AUDIO_PAUSE         = "pause";
+const OTHER_AUDIO_MIX_AMBIENT   = "mix";
+const OTHER_AUDIO_MIX_AUTO      = "mixAuto";
+const OTHER_AUDIO_MIX_TRANSIENT = "mixTransient";
 const OTHER_AUDIO_CHOICES = [
-  { key: OTHER_AUDIO_PAUSE, label: "Pause it",     audioSessionType: "playback" },
-  { key: OTHER_AUDIO_MIX,   label: "Play over it", audioSessionType: "ambient"  }
+  { key: OTHER_AUDIO_PAUSE,         label: "Pause", audioSessionType: "playback"  },
+  { key: OTHER_AUDIO_MIX_AMBIENT,   label: "Mix A", audioSessionType: "ambient"   },
+  { key: OTHER_AUDIO_MIX_AUTO,      label: "Mix B", audioSessionType: "auto"      },
+  { key: OTHER_AUDIO_MIX_TRANSIENT, label: "Mix C", audioSessionType: "transient" }
 ];
 const DEFAULT_OTHER_AUDIO_CHOICE = OTHER_AUDIO_PAUSE;
+/* EXPERIMENT: while a mix choice is selected, the status line reports what
+   the browser itself says about its audio, re-read this often. */
+const AUDIO_DIAGNOSTIC_REFRESH_INTERVAL_MS = 1000;
 /* Key under which the choice is remembered in the browser. */
 const OTHER_AUDIO_STORAGE_KEY = "intervalTimer.otherAudio.v1";
 /* While voice control is listening, Safari is left to choose the kind of
@@ -2311,6 +2337,7 @@ function selectOtherAudioChoice(choiceKey) {
   }
   renderOtherAudioChoice();
   applyAudioSessionType(voice.isWanted);
+  renderAppStatusLine();
 }
 
 /**
@@ -3040,12 +3067,46 @@ let screenWakeLockStatusText = WAKE_LOCK_STATUS_NOT_HELD;
  * Show the version and the wake lock status at the foot of the setup view.
  */
 function renderAppStatusLine() {
-  /* A status, when there is one, is set off from the version by a dot. */
+  /* The parts of the line are set off from one another by a dot. */
   const STATUS_SEPARATOR = " \u00b7 ";
-  const versionText = "Version " + APP_VERSION_NUMBER;
-  elements.appVersionLine.textContent = (screenWakeLockStatusText === "")
-    ? versionText
-    : screenWakeLockStatusText + STATUS_SEPARATOR + versionText;
+  const lineParts = [];
+  if (screenWakeLockStatusText !== "") {
+    lineParts.push(screenWakeLockStatusText);
+  }
+  const audioDiagnosticText = describeAudioForDiagnosis();
+  if (audioDiagnosticText !== "") {
+    lineParts.push(audioDiagnosticText);
+  }
+  lineParts.push("Version " + APP_VERSION_NUMBER);
+  const lineText = lineParts.join(STATUS_SEPARATOR);
+  /* Rewritten only on a change, so that the once-a-second refresh of the
+     audio report does not disturb the page needlessly. */
+  if (elements.appVersionLine.textContent !== lineText) {
+    elements.appVersionLine.textContent = lineText;
+  }
+}
+
+/**
+ * EXPERIMENT: what the browser reports about its audio, for the status
+ * line; empty unless a mix choice is selected. It reads, for example,
+ * "Audio: asked ambient, is ambient/active, context running":
+ *   asked    the kind of audio the selected choice asks for
+ *   is       the kind and the state the browser reports ("no API" when
+ *            the browser has no Audio Session API)
+ *   context  the state of the Web Audio context ("none" before the first
+ *            tap that makes a sound possible)
+ */
+function describeAudioForDiagnosis() {
+  if (selectedOtherAudioChoice === OTHER_AUDIO_PAUSE) {
+    return "";
+  }
+  const askedType = findOtherAudioChoice(selectedOtherAudioChoice).audioSessionType;
+  const reportedSession = navigator.audioSession
+    ? navigator.audioSession.type + "/" + navigator.audioSession.state
+    : "no API";
+  const contextState = (audioContext === null) ? "none" : audioContext.state;
+  return "Audio: asked " + askedType + ", is " + reportedSession +
+         ", context " + contextState;
 }
 
 /**
@@ -3974,6 +4035,7 @@ buildSetupRows(initialSettings);
 buildPresetChoice();
 buildSoundThemeChoice(initialSettings[SOUND_THEME_SETTING_KEY]);
 buildOtherAudioChoice(loadOtherAudioChoice());
+window.setInterval(renderAppStatusLine, AUDIO_DIAGNOSTIC_REFRESH_INTERVAL_MS);
 renderControls();
 renderVoiceToggle();
 /* Give the style sheet the length of the voice status fade. */

@@ -85,7 +85,7 @@ when they are connected.
 | **Blocks** | Blocks in the session. 1 to 99. |
 | **Get ready** | Countdown before the first work interval. 0:00 to 2:00, in steps of 5 s. Not counted in the session total. |
 | **Sounds** | The sound set: Musical or Boxing (described below). |
-| **Other audio** | What happens to music or a podcast playing in another app. **Pause it**: the timer takes over the phone's sound and the other app stops; the timer is heard even with the phone's silent switch on. **Play over it**: the timer's sounds play on top of the other app's; the silent switch then silences the timer too. This choice is remembered for the phone as a whole, not per preset. It is experimental: see "Things worth knowing". |
+| **Other audio** | What happens to music or a podcast playing in another app. **Pause**: the timer takes over the phone's sound and the other app stops; the timer is heard even with the phone's silent switch on. **Mix A / Mix B / Mix C**: an experiment. Each asks Safari, in a different way, to play the timer's sounds on top of the other app's; the silent switch may then silence the timer too. While one of them is selected, the version line also reports what the browser says about its audio. This choice is remembered for the phone as a whole, not per preset. See "Things worth knowing". |
 | **Session total** | The length of the session as configured, excluding the get-ready countdown. |
 
 Changing a value:
@@ -190,11 +190,12 @@ are left out so that no two sounds overlap.
   phone, or the screen sleeps, the session pauses and a notice explains why
   when you return. Press Resume to carry on. The timer cannot run in the
   background.
-- **Music or a podcast alongside the timer.** Set "Other audio" to "Play
-  over it". This was added in Version 56 and has not yet been confirmed on
-  an iPhone. Expect it not to work while voice control is on, because a
-  phone that is listening normally quiets or stops other sound. If the
-  other app stops anyway, try starting it again after the timer is running.
+- **Music or a podcast alongside the timer.** Not working yet. In a test
+  on an iPhone (Version 56) a podcast stopped at the timer's first tone.
+  The three "Mix" choices under "Other audio" are there to find out which
+  request, if any, Safari honors; the two that are not needed will be
+  removed. Expect none of them to work while voice control is on, because
+  a phone that is listening normally quiets or stops other sound.
 - **Stale copies.** Safari may show an old copy of the page for up to about
   ten minutes after an update. The version line tells you which one you have.
 
