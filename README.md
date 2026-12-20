@@ -85,7 +85,6 @@ when they are connected.
 | **Blocks** | Blocks in the session. 1 to 99. |
 | **Get ready** | Countdown before the first work interval. 0:00 to 2:00, in steps of 5 s. Not counted in the session total. |
 | **Sounds** | The sound set: Musical or Boxing (described below). |
-| **Other audio** | What happens to music or a podcast playing in another app. **Pause**: the timer takes over the phone's sound and the other app stops; the timer is heard even with the phone's silent switch on. **Mix A / Mix B / Mix C**: an experiment. Each asks Safari, in a different way, to play the timer's sounds on top of the other app's; the silent switch may then silence the timer too. While one of them is selected, the version line also reports what the browser says about its audio. This choice is remembered for the phone as a whole, not per preset. See "Things worth knowing". |
 | **Session total** | The length of the session as configured, excluding the get-ready countdown. |
 
 Changing a value:
@@ -190,12 +189,11 @@ are left out so that no two sounds overlap.
   phone, or the screen sleeps, the session pauses and a notice explains why
   when you return. Press Resume to carry on. The timer cannot run in the
   background.
-- **Music or a podcast alongside the timer.** Not working yet. In a test
-  on an iPhone (Version 56) a podcast stopped at the timer's first tone.
-  The three "Mix" choices under "Other audio" are there to find out which
-  request, if any, Safari honors; the two that are not needed will be
-  removed. Expect none of them to work while voice control is on, because
-  a phone that is listening normally quiets or stops other sound.
+- **Music or a podcast alongside the timer.** Not possible, as far as is
+  known. When the timer makes its first sound, the iPhone stops whatever
+  another app is playing. An attempt to have Safari play the timer's
+  sounds over other audio (Versions 56 and 57) did not work on the iPhone
+  it was tried on, and was withdrawn.
 - **Stale copies.** Safari may show an old copy of the page for up to about
   ten minutes after an update. The version line tells you which one you have.
 
@@ -309,8 +307,7 @@ What this check does not cover:
   icon. In a check with Chromium the icon request no longer occurred;
   Safari was not checked. The icon's drawing names the standard
   `http://www.w3.org/2000/svg` format identifier, which is the one web
-  address in the file; it is a name, and is not fetched. Since Version 56
-  the browser stores a second entry, holding the "Other audio" choice.
+  address in the file; it is a name, and is not fetched.
 
 ## For anyone reading the code
 
