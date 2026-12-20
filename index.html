@@ -533,7 +533,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 52;
+const APP_VERSION_NUMBER = 53;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1267,14 +1267,21 @@ const STRUCK_SOUND_ATTACK_SECONDS = 0.002;
    into the next interval's start tone. */
 const WORK_START_TONE_FREQUENCY_HZ      = 880;
 const REST_START_TONE_FREQUENCY_HZ      = 440;
-const LONG_REST_START_TONE_FREQUENCY_HZ = 330;
 const START_TONE_DURATION_SECONDS       = 0.45;
-/* The long rest's start tone lasts this many times as long as the others,
-   so that a long rest is told from a short one by length as well as by
-   pitch. */
-const LONG_REST_START_TONE_DURATION_FACTOR = 2;
-const LONG_REST_START_TONE_DURATION_SECONDS =
-  START_TONE_DURATION_SECONDS * LONG_REST_START_TONE_DURATION_FACTOR;
+/* The start of a long rest is a descending scale: a run of notes stepping
+   downward, which the ear takes as something ending, or as a step down
+   from activity to rest. The run goes from the fifth of the key down to
+   its key note (C5, B flat 4, A flat 4, G4, F4 in F minor, the key in
+   which the countdown is played), and it comes to rest on the last note.
+     FREQUENCIES         the notes of the run, in order
+     NOTE_DURATION       length of every note except the last
+     NOTE_SPACING        time from the start of one note to the start of
+                         the next
+     LAST_NOTE_DURATION  length of the final note, on which the run rests */
+const LONG_REST_START_SCALE_FREQUENCIES_HZ = [523.25, 466.16, 415.30, 392.00, 349.23];
+const LONG_REST_START_SCALE_NOTE_DURATION_SECONDS      = 0.13;
+const LONG_REST_START_SCALE_NOTE_SPACING_SECONDS       = 0.15;
+const LONG_REST_START_SCALE_LAST_NOTE_DURATION_SECONDS = 0.40;
 /* The start of work is not one tone but a triplet: three short notes of
    the work pitch in quick, even succession.
      NOTE_COUNT     notes in the triplet
@@ -1555,7 +1562,10 @@ function computeSoundSpanSeconds(soundName) {
     case SOUND_REST_START:
       return START_TONE_DURATION_SECONDS;
     case SOUND_LONG_REST_START:
-      return LONG_REST_START_TONE_DURATION_SECONDS;
+      /* From the first note of the run to the end of its last note. */
+      return (LONG_REST_START_SCALE_FREQUENCIES_HZ.length - 1) *
+               LONG_REST_START_SCALE_NOTE_SPACING_SECONDS +
+             LONG_REST_START_SCALE_LAST_NOTE_DURATION_SECONDS;
     case SOUND_COUNTDOWN_CHORD:
       return COUNTDOWN_CHORD_DURATION_SECONDS;
     case SOUND_SESSION_FINISH:
@@ -2591,6 +2601,21 @@ function scheduleStartTone(startTime, frequencyHz, durationSeconds) {
 }
 
 /**
+ * Schedule the signal for the start of a long rest: a descending scale
+ * that comes to rest on its last note.
+ */
+function scheduleLongRestStartScale(startTime) {
+  const lastNoteIndex = LONG_REST_START_SCALE_FREQUENCIES_HZ.length - 1;
+  LONG_REST_START_SCALE_FREQUENCIES_HZ.forEach(function (frequencyHz, noteIndex) {
+    const noteDurationSeconds = (noteIndex === lastNoteIndex)
+      ? LONG_REST_START_SCALE_LAST_NOTE_DURATION_SECONDS
+      : LONG_REST_START_SCALE_NOTE_DURATION_SECONDS;
+    scheduleBeep(startTime + noteIndex * LONG_REST_START_SCALE_NOTE_SPACING_SECONDS,
+                 frequencyHz, noteDurationSeconds, TONE_WAVEFORM, TONE_PEAK_GAIN);
+  });
+}
+
+/**
  * Schedule the signal for the start of work: a triplet of short notes.
  */
 function scheduleWorkStartTriplet(startTime) {
@@ -2814,10 +2839,7 @@ function scheduleSound(soundName, startTime, countdownChord) {
     case SOUND_REST_START:
       scheduleStartTone(startTime, REST_START_TONE_FREQUENCY_HZ, START_TONE_DURATION_SECONDS);
       break;
-    case SOUND_LONG_REST_START:
-      scheduleStartTone(startTime, LONG_REST_START_TONE_FREQUENCY_HZ,
-                        LONG_REST_START_TONE_DURATION_SECONDS);
-      break;
+    case SOUND_LONG_REST_START: scheduleLongRestStartScale(startTime);                           break;
     case SOUND_COUNTDOWN_CHORD: scheduleCountdownChord(startTime, countdownChord);               break;
     case SOUND_SESSION_FINISH:  scheduleFinishChord(startTime);                                  break;
     case SOUND_BOXING_ROUND_START_BELL:

@@ -161,7 +161,7 @@ Notes:
 | Start of the get-ready countdown | Four quick notes, sounded twice |
 | Start of work | Three short high notes |
 | Start of a rest | One mid-pitched tone |
-| Start of a long rest | One lower tone, twice as long |
+| Start of a long rest | A quick descending scale of five notes |
 | Halfway through work (work of 20 s or more) | A wooden clapper |
 | Last 5 seconds of work | Five chords, one per second, with a short melody that slows from five notes to one |
 | 5 seconds before the end of a rest, long rest or get-ready | The clapper |
@@ -268,6 +268,29 @@ so in plain words: the buttons always work.
   browser's maker may process the audio on its own servers; that is outside
   this app's control. Voice control is off until you turn it on, and it is
   off again each time the page is opened.
+
+### Privacy check
+
+On 20 December 2026, Version 53 of the published page was checked as follows.
+Nothing was found.
+
+| Check | Result |
+|---|---|
+| Network requests while loading the page and running a complete short session (preset change, sound set change, start, pause, resume, finish, stop), recorded by an automated browser | One request only: the page itself. Nothing else was fetched or sent. |
+| Cookies | None set |
+| Data stored in the browser | One entry, holding the two presets |
+| Search of the source for every common way a page can reach the network or load outside code (fetch, XMLHttpRequest, WebSocket, sendBeacon, external scripts, style sheets, images, frames, cookies, eval) | No matches. No web address appears anywhere in the file. |
+
+What this check does not cover:
+
+- It was run in Chromium, not Safari, and without voice control turned on.
+  With voice control on, the browser's own speech recognition handles the
+  audio, as described above; no check of the page can observe that.
+- It was run by the app's author, not by an independent party. Anyone can
+  repeat it: the app is a single file with no dependencies, and a public
+  scanner such as [urlscan.io](https://urlscan.io/) will list every request
+  the page makes.
+- It describes the version named above. Later versions may differ.
 
 ## For anyone reading the code
 
