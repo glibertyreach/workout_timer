@@ -85,6 +85,7 @@ when they are connected.
 | **Blocks** | Blocks in the session. 1 to 99. |
 | **Get ready** | Countdown before the first work interval. 0:00 to 2:00, in steps of 5 s. Not counted in the session total. |
 | **Sounds** | The sound set: Musical or Boxing (described below). |
+| **Other audio** | What happens to music or a podcast playing in another app. **Pause it**: the timer takes over the phone's sound and the other app stops; the timer is heard even with the phone's silent switch on. **Play over it**: the timer's sounds play on top of the other app's; the silent switch then silences the timer too. This choice is remembered for the phone as a whole, not per preset. It is experimental: see "Things worth knowing". |
 | **Session total** | The length of the session as configured, excluding the get-ready countdown. |
 
 Changing a value:
@@ -189,6 +190,11 @@ are left out so that no two sounds overlap.
   phone, or the screen sleeps, the session pauses and a notice explains why
   when you return. Press Resume to carry on. The timer cannot run in the
   background.
+- **Music or a podcast alongside the timer.** Set "Other audio" to "Play
+  over it". This was added in Version 56 and has not yet been confirmed on
+  an iPhone. Expect it not to work while voice control is on, because a
+  phone that is listening normally quiets or stops other sound. If the
+  other app stops anyway, try starting it again after the timer is running.
 - **Stale copies.** Safari may show an old copy of the page for up to about
   ten minutes after an update. The version line tells you which one you have.
 
@@ -302,7 +308,8 @@ What this check does not cover:
   icon. In a check with Chromium the icon request no longer occurred;
   Safari was not checked. The icon's drawing names the standard
   `http://www.w3.org/2000/svg` format identifier, which is the one web
-  address in the file; it is a name, and is not fetched.
+  address in the file; it is a name, and is not fetched. Since Version 56
+  the browser stores a second entry, holding the "Other audio" choice.
 
 ## For anyone reading the code
 
