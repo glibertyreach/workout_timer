@@ -198,8 +198,11 @@ are left out so that no two sounds overlap.
   "Sound was interrupted. Tap anywhere to restore it."; the tap replaces
   the sound engine with a new one. A signal that fell due while the sound
   was away is skipped, not played late. **If the sound is gone and no
-  notice appears, press Pause and then Resume**: Resume always starts a
-  new sound engine. On the iPhone this was tested on, the sound came back
+  notice appears, tap the screen once, or press Pause and then Resume**:
+  either starts a new sound engine. If even reloading the page does not
+  bring the sound back, the fault is outside the page: close Safari
+  completely and open it again, and check that the earphones are still
+  connected. On the iPhone this was tested on, the sound came back
   by itself after a call (Version 60). Voice control, if it was on, stays
   on through a call: while the call has the microphone the app shows
   "Waiting for the microphone…" and keeps trying, and it listens again

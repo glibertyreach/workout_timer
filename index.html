@@ -561,7 +561,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 70;
+const APP_VERSION_NUMBER = 71;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1277,10 +1277,41 @@ const BOXING_BELL_STRIKE_COLLISION_SPAN_SECONDS = 0.30;
 
 /* ---- The clapper (both sound sets) ------------------------------------ */
 /* A dry wooden knock, like a drumstick on the rim of a snare drum: two
-   short sine partials that die away almost at once. */
-const CLAPPER_PARTIAL_FREQUENCIES_HZ = [455, 1667];
-const CLAPPER_DECAY_SECONDS          = 0.07;
-const CLAPPER_KNOCK_PEAK_GAIN        = 1.0;
+   short sine partials that die away almost at once, together with a
+   short burst of hiss, which gives the knock its crack.
+     A knock so short cannot be made louder by turning it up: its peak is
+   already as high as a sound may go, and what it lacks is not height but
+   substance. (Version 70 and earlier had only the two partials, with a
+   die-away of 0.07 s, and the clapper was found too faint.) Three things
+   give it substance here:
+     - the hiss, which lies where hearing is keenest;
+     - a longer die-away;
+     - "drive": the whole knock is pressed against a soft ceiling, which
+       holds its peak where it was but lifts everything below the peak
+       toward it, so that the knock stays strong for longer before it
+       dies away. The ceiling is the curve tanh(DRIVE * x) / tanh(DRIVE),
+       where x is the sound going in; the larger DRIVE is, the harder the
+       pressing and the stronger (and rougher) the knock.
+     TONE_PEAK_GAIN   shared equally among the sine partials, before the
+                      ceiling
+     NOISE_PEAK_GAIN  height of the hiss, before the ceiling
+     OUTPUT_GAIN      height of the knock after the ceiling
+     DRIVE_CURVE_POINT_COUNT  how finely the curve is tabulated
+     NOISE_CENTER_FREQUENCY, NOISE_FILTER_Q  the hiss is passed through a
+                      band-pass filter: only frequencies around the
+                      center pass, the more narrowly the larger Q is
+     NOISE_BUFFER_SECONDS  length of the stretch of hiss that is prepared
+                      once and played, from its start, at every knock */
+const CLAPPER_PARTIAL_FREQUENCIES_HZ   = [455, 1667];
+const CLAPPER_DECAY_SECONDS            = 0.18;
+const CLAPPER_TONE_PEAK_GAIN           = 0.60;
+const CLAPPER_NOISE_PEAK_GAIN          = 0.40;
+const CLAPPER_DRIVE                    = 3.0;
+const CLAPPER_OUTPUT_GAIN              = 0.95;
+const CLAPPER_DRIVE_CURVE_POINT_COUNT  = 1025;
+const CLAPPER_NOISE_CENTER_FREQUENCY_HZ = 2800;
+const CLAPPER_NOISE_FILTER_Q           = 0.9;
+const CLAPPER_NOISE_BUFFER_SECONDS     = 0.25;
 const CLAPPER_KNOCK_COUNT            = 3;
 const CLAPPER_KNOCK_SPACING_SECONDS  = 0.20;
 
@@ -1551,6 +1582,12 @@ const VOICE_WAITING_START_TIMEOUT_MS = 3000;
                      control without sound is better than neither */
 const VOICE_SOUND_CHECK_INTERVAL_MS     = 400;
 const VOICE_SOUND_CHECK_MAXIMUM_WAIT_MS = 5000;
+/* The clock must be found standing still at this many looks in a row,
+   with the sound engine undisturbed in between, before it is cycled. One
+   look is not enough: an engine that has only just been started again
+   has had no time to advance its clock, and cycling it at that moment was
+   seen (Version 70, on an iPhone) to be followed by silence. */
+const VOICE_SOUND_CHECK_STALLED_LOOKS_BEFORE_CYCLE = 2;
 
 /* DIAGNOSTIC (temporary). Voice control is slow to come back after a
    phone call, for a reason that cannot be seen from outside the phone.
@@ -1574,6 +1611,7 @@ const VOICE_SOUND_CHECK_MAXIMUM_WAIT_MS = 5000;
      clock-stalled the sound engine's clock was found standing still
      clock-moving  the sound engine's clock was found moving again
      cycle         the app stopped the sound engine in order to restart it
+     rebuild       a tap replaced the sound engine with a new one
      sound-ok      the sound engine was seen to work; listening may begin
      sound-none    there is no sound engine yet; listening may begin
      sound-check-timeout  the sound engine did not come to work in time;
@@ -2456,6 +2494,11 @@ let audioContext = null;
    last found not to be running; null while it runs. */
 let audioStoppedSincePerformanceMs = null;
 
+/* How many times the AudioContext has reported a change of state. Two
+   readings of its clock can be compared only if this has not changed
+   between them. */
+let audioStateChangeCount = 0;
+
 /* The moment at which the audio clock was first found standing still
    although the AudioContext reported that it ran; null while the clock
    advances. */
@@ -2531,6 +2574,7 @@ function handleAudioContextStateChange(stateChangeEvent) {
   if (audioContext === null || stateChangeEvent.target !== audioContext) {
     return;   /* A late report from a context that has been discarded. */
   }
+  audioStateChangeCount += 1;
   recordVoiceDiagnostic("sound:" + audioContext.state);
   if (audioContext.state !== "running") {
     /* Stopped: note since when, and ask at once for a restart. */
@@ -2647,6 +2691,13 @@ function rebuildAudioContext() {
     return;
   }
   lastAudioRebuildPerformanceMs = nowMs;
+  recordVoiceDiagnostic("rebuild");
+
+  /* A listening session must not be alive while the sound engine is
+     replaced (see "Sound first, then listening"); it is begun anew below. */
+  if (voice.isWanted) {
+    discardRecognizer();
+  }
 
   /* Silence and discard the old context. */
   cancelScheduledSounds();
@@ -2686,7 +2737,11 @@ function rebuildAudioContext() {
  */
 function handleAudioRecoveryGesture() {
   retryVoiceIfWaiting();
-  if (!elements.soundNotice.hidden) {
+  /* The engine is also rebuilt, during a session, when it is merely
+     suspect (it has been stopped, stalled or out of view since it was
+     made): it can be silent with nothing to show for it, and then no
+     notice appears. A tap anywhere is thereby always a remedy. */
+  if (!elements.soundNotice.hidden || (isAudioContextSuspect && isSessionActive())) {
     rebuildAudioContext();
   } else {
     tryRestoreAudio();
@@ -2799,7 +2854,8 @@ function scheduleBeep(startTime, frequencyHz, durationSeconds, waveform, peakGai
  *   peakGain      loudness at the instant of the strike, 0..1
  *   decaySeconds  time taken to die away to silence
  */
-function scheduleStruckPartial(startTime, frequencyHz, peakGain, decaySeconds) {
+function scheduleStruckPartial(startTime, frequencyHz, peakGain, decaySeconds,
+                               destinationNode) {
   const oscillator = audioContext.createOscillator();
   const gainNode = audioContext.createGain();
   const peakTime = startTime + STRUCK_SOUND_ATTACK_SECONDS;
@@ -2815,7 +2871,9 @@ function scheduleStruckPartial(startTime, frequencyHz, peakGain, decaySeconds) {
   gainNode.gain.exponentialRampToValueAtTime(SILENT_GAIN, endTime);
 
   oscillator.connect(gainNode);
-  gainNode.connect(audioContext.destination);
+  /* The sound goes to the loudspeaker unless the caller names another
+     place for it (the clapper sends its partials through its "drive"). */
+  gainNode.connect(destinationNode || audioContext.destination);
   oscillator.start(startTime);
   oscillator.stop(endTime);
 
@@ -2988,14 +3046,104 @@ function scheduleSynthesizedBoxingBell(startTime, strikeCount) {
  */
 function scheduleClapper(startTime) {
   const peakGainPerPartial =
-    CLAPPER_KNOCK_PEAK_GAIN / CLAPPER_PARTIAL_FREQUENCIES_HZ.length;
+    CLAPPER_TONE_PEAK_GAIN / CLAPPER_PARTIAL_FREQUENCIES_HZ.length;
   for (let knockIndex = 0; knockIndex < CLAPPER_KNOCK_COUNT; knockIndex += 1) {
     const knockTime = startTime + knockIndex * CLAPPER_KNOCK_SPACING_SECONDS;
     for (const frequencyHz of CLAPPER_PARTIAL_FREQUENCIES_HZ) {
       scheduleStruckPartial(knockTime, frequencyHz, peakGainPerPartial,
-                            CLAPPER_DECAY_SECONDS);
+                            CLAPPER_DECAY_SECONDS, getClapperDriveInput());
     }
+    scheduleClapperNoiseBurst(knockTime);
   }
+}
+
+/* The clapper's "drive" (see CLAPPER_DRIVE), one for each AudioContext
+   that has asked for it: the node into which the knock is fed. */
+const clapperDriveInputByContext = new WeakMap();
+
+/**
+ * The node into which the clapper's sounds are fed in the present
+ * AudioContext. Behind it lie the soft ceiling and the output gain, and
+ * then the loudspeaker. Made on first use.
+ */
+function getClapperDriveInput() {
+  let driveNode = clapperDriveInputByContext.get(audioContext);
+  if (!driveNode) {
+    /* Tabulate the ceiling's curve for inputs from -1 to 1. */
+    const curve = new Float32Array(CLAPPER_DRIVE_CURVE_POINT_COUNT);
+    const lastPointIndex = CLAPPER_DRIVE_CURVE_POINT_COUNT - 1;
+    for (let pointIndex = 0; pointIndex <= lastPointIndex; pointIndex += 1) {
+      const inputValue = (pointIndex / lastPointIndex) * 2 - 1;
+      curve[pointIndex] =
+        Math.tanh(CLAPPER_DRIVE * inputValue) / Math.tanh(CLAPPER_DRIVE);
+    }
+    driveNode = audioContext.createWaveShaper();
+    driveNode.curve = curve;
+    /* Work at four times the sample rate inside, so that the bending of
+       the wave does not add false tones. */
+    driveNode.oversample = "4x";
+    const outputGainNode = audioContext.createGain();
+    outputGainNode.gain.value = CLAPPER_OUTPUT_GAIN;
+    driveNode.connect(outputGainNode);
+    outputGainNode.connect(audioContext.destination);
+    clapperDriveInputByContext.set(audioContext, driveNode);
+  }
+  return driveNode;
+}
+
+/* The prepared stretch of hiss, one for each AudioContext that has asked
+   for it (a rebuilt context gets its own). */
+const clapperNoiseBufferByContext = new WeakMap();
+
+/**
+ * The stretch of hiss for the present AudioContext: random samples
+ * between -1 and 1, made on first use.
+ */
+function getClapperNoiseBuffer() {
+  let noiseBuffer = clapperNoiseBufferByContext.get(audioContext);
+  if (!noiseBuffer) {
+    const MONO_CHANNEL_COUNT = 1;
+    const sampleCount = Math.ceil(audioContext.sampleRate * CLAPPER_NOISE_BUFFER_SECONDS);
+    noiseBuffer = audioContext.createBuffer(MONO_CHANNEL_COUNT, sampleCount,
+                                            audioContext.sampleRate);
+    const samples = noiseBuffer.getChannelData(0);
+    for (let sampleIndex = 0; sampleIndex < sampleCount; sampleIndex += 1) {
+      samples[sampleIndex] = Math.random() * 2 - 1;
+    }
+    clapperNoiseBufferByContext.set(audioContext, noiseBuffer);
+  }
+  return noiseBuffer;
+}
+
+/**
+ * Schedule the hiss of one knock of the clapper: the prepared hiss,
+ * through the band-pass filter, shaped to start sharply and die away
+ * like the knock's tones.
+ */
+function scheduleClapperNoiseBurst(startTime) {
+  const noiseSource = audioContext.createBufferSource();
+  const bandPassFilter = audioContext.createBiquadFilter();
+  const gainNode = audioContext.createGain();
+  const peakTime = startTime + STRUCK_SOUND_ATTACK_SECONDS;
+  const endTime = peakTime + CLAPPER_DECAY_SECONDS;
+
+  noiseSource.buffer = getClapperNoiseBuffer();
+  bandPassFilter.type = "bandpass";
+  bandPassFilter.frequency.setValueAtTime(CLAPPER_NOISE_CENTER_FREQUENCY_HZ, startTime);
+  bandPassFilter.Q.setValueAtTime(CLAPPER_NOISE_FILTER_Q, startTime);
+
+  gainNode.gain.setValueAtTime(SILENT_GAIN, startTime);
+  gainNode.gain.linearRampToValueAtTime(CLAPPER_NOISE_PEAK_GAIN, peakTime);
+  gainNode.gain.exponentialRampToValueAtTime(SILENT_GAIN, endTime);
+
+  noiseSource.connect(bandPassFilter);
+  bandPassFilter.connect(gainNode);
+  gainNode.connect(getClapperDriveInput());
+  noiseSource.start(startTime);
+  noiseSource.stop(endTime);
+
+  /* Track the source until it has finished, for cancelScheduledSounds. */
+  trackScheduledSoundSource(noiseSource);
 }
 
 /**
@@ -4323,8 +4471,12 @@ function beginSoundThenVoice() {
 
   const checkStartedPerformanceMs = performance.now();
   /* The audio clock as last read during this check, or null when the
-     sound engine was not running at the last look. */
+     sound engine was not running at the last look; and the count of
+     state changes at that look. */
   let previousAudioSeconds = null;
+  let stateChangeCountAtPreviousLook = audioStateChangeCount;
+  /* Looks in a row at which the clock was found standing still. */
+  let consecutiveStalledLooks = 0;
   let hasCycleBeenTried = false;
 
   function finishAndListen(diagnosticWord) {
@@ -4354,10 +4506,14 @@ function beginSoundThenVoice() {
     }
     if (audioContext.state !== "running") {
       previousAudioSeconds = null;
+      consecutiveStalledLooks = 0;
       tryRestoreAudio();
     } else {
       const presentAudioSeconds = audioContext.currentTime;
-      if (previousAudioSeconds !== null) {
+      const wasUndisturbedSincePreviousLook =
+        previousAudioSeconds !== null &&
+        audioStateChangeCount === stateChangeCountAtPreviousLook;
+      if (wasUndisturbedSincePreviousLook) {
         const expectedAdvanceSeconds =
           VOICE_SOUND_CHECK_INTERVAL_MS / MILLISECONDS_PER_SECOND;
         const isMoving = (presentAudioSeconds - previousAudioSeconds) >=
@@ -4366,16 +4522,24 @@ function beginSoundThenVoice() {
           finishAndListen("sound-ok");
           return;
         }
-        if (!hasCycleBeenTried) {
-          /* Running, but the clock stands still: the cycle. The
-             state-change handler restarts the engine once it has stopped. */
+        consecutiveStalledLooks += 1;
+        if (!hasCycleBeenTried &&
+            consecutiveStalledLooks >= VOICE_SOUND_CHECK_STALLED_LOOKS_BEFORE_CYCLE) {
+          /* Running, undisturbed, and the clock stands still: the cycle.
+             The state-change handler restarts the engine once it has
+             stopped. */
           hasCycleBeenTried = true;
           recordVoiceDiagnostic("cycle");
           audioContext.suspend().catch(function () { /* the check goes on */ });
         }
+      } else {
+        /* The engine changed state since the last look (or this is the
+           first look at it running): nothing can be concluded yet. */
+        consecutiveStalledLooks = 0;
       }
       previousAudioSeconds = presentAudioSeconds;
     }
+    stateChangeCountAtPreviousLook = audioStateChangeCount;
     window.setTimeout(lookAtSoundEngine, VOICE_SOUND_CHECK_INTERVAL_MS);
   }
   lookAtSoundEngine();
