@@ -190,12 +190,15 @@ are left out so that no two sounds overlap.
   when you return. Press Resume to carry on. The timer cannot run in the
   background.
 - **A phone call during a session.** A call takes the sound away from the
-  timer, and Safari does not always give it back. Since Version 59 the app
-  asks for the sound back by itself, and if that fails for more than a
-  couple of seconds it shows "Sound was interrupted. Tap anywhere to
-  restore it." A signal that fell due while the sound was away is skipped,
-  not played late. This has been checked only with a simulated
-  interruption, not with a real call.
+  timer, and Safari does not always give it back. The app asks for the
+  sound back by itself. If that fails for more than a couple of seconds,
+  or if it finds its sound engine running but standing still, it shows
+  "Sound was interrupted. Tap anywhere to restore it."; the tap replaces
+  the sound engine with a new one. A signal that fell due while the sound
+  was away is skipped, not played late. **If the sound is gone and no
+  notice appears, press Pause and then Resume**: Resume always starts a
+  new sound engine. All of this has been checked only with simulated
+  interruptions, not with a real call.
 - **Music or a podcast alongside the timer.** Not possible, as far as is
   known. When the timer makes its first sound, the iPhone stops whatever
   another app is playing. An attempt to have Safari play the timer's

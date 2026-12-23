@@ -543,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 59;
+const APP_VERSION_NUMBER = 60;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1399,6 +1399,29 @@ const AUDIO_STOPPAGE_NOTICE_DELAY_MS           = 2000;
 const AUDIO_STOPPAGE_RESCHEDULE_THRESHOLD_MS   = 250;
 const AUDIO_STOPPAGE_NOTICE_TEXT =
   "Sound was interrupted. Tap anywhere to restore it.";
+
+/* The harder restart. After an interruption Safari can leave the sound
+   engine reporting that it runs while nothing is heard. Asking such an
+   engine to run again does nothing, so two stronger measures exist:
+     - a "cycle": the engine is told to stop and, once stopped, to run
+       again. Tried without a tap, once, when the audio clock is found
+       standing still.
+     - a "rebuild": the engine is discarded and a new one made. Done only
+       inside a tap, since Safari lets a new engine sound only then. It
+       happens (1) on a tap while the "sound was interrupted" notice is
+       showing, (2) at every press of Resume, which makes "Pause, then
+       Resume" a remedy the user can always apply by hand, and (3) at a
+       press of Start if an interruption has been seen, or the page has
+       been out of view, since the engine was made.
+   A standing clock is how a silent engine is recognized: at each check
+   the advance of the audio clock is compared with the advance of real
+   time, and an advance of less than STALL_FRACTION of real time counts
+   as standing still. (An engine whose clock runs while nothing is heard
+   cannot be recognized; for that case there is only the remedy by hand.)
+   REBUILD_MINIMUM_INTERVAL keeps one tap, which arrives as several
+   events, from rebuilding the engine more than once. */
+const AUDIO_CLOCK_STALL_FRACTION          = 0.5;
+const AUDIO_REBUILD_MINIMUM_INTERVAL_MS   = 1000;
 /* A sound whose moment has already passed by more than this is skipped
    rather than played late. */
 const CUE_LATENESS_TOLERANCE_SECONDS = 0.15;
@@ -2331,6 +2354,24 @@ let audioContext = null;
    last found not to be running; null while it runs. */
 let audioStoppedSincePerformanceMs = null;
 
+/* The moment at which the audio clock was first found standing still
+   although the AudioContext reported that it ran; null while the clock
+   advances. */
+let audioClockStalledSincePerformanceMs = null;
+/* True once a cycle has been tried for the present stall, so that it is
+   tried only once. */
+let hasCycleBeenTriedForStall = false;
+/* The previous reading of the two clocks, for the stall check:
+   { performanceMs, audioSeconds }, or null when there is none to compare
+   with (no context, context not running, page out of view). */
+let previousAudioClockReading = null;
+/* When the AudioContext was last rebuilt (performance.now() time base). */
+let lastAudioRebuildPerformanceMs = -Infinity;
+/* True when something has happened since the AudioContext was made that
+   may have left it silent: a stoppage, a stall, or the page going out of
+   view. */
+let isAudioContextSuspect = false;
+
 /* Oscillators that have been scheduled but may not have finished yet.
    Kept so that Pause and Stop can silence sounds already handed to the
    audio clock. */
@@ -2384,7 +2425,10 @@ function tryRestoreAudio() {
 /**
  * Runs whenever the AudioContext starts or stops.
  */
-function handleAudioContextStateChange() {
+function handleAudioContextStateChange(stateChangeEvent) {
+  if (audioContext === null || stateChangeEvent.target !== audioContext) {
+    return;   /* A late report from a context that has been discarded. */
+  }
   if (audioContext.state !== "running") {
     /* Stopped: note since when, and ask at once for a restart. */
     if (audioStoppedSincePerformanceMs === null) {
@@ -2401,14 +2445,122 @@ function handleAudioContextStateChange() {
   audioStoppedSincePerformanceMs = null;
   renderSoundNotice();
 
-  if (stoppageDurationMs >= AUDIO_STOPPAGE_RESCHEDULE_THRESHOLD_MS &&
-      timer.state === STATE_RUNNING) {
-    /* Cues handed over before or during the stoppage would now sound at
-       the wrong moments; replace them with the cues due from now on. */
-    cancelScheduledSounds();
-    const elapsedSeconds = computeElapsedSeconds(performance.now());
-    resetCueIndexForTime(elapsedSeconds);
-    scheduleUpcomingCues(elapsedSeconds);
+  if (stoppageDurationMs >= AUDIO_STOPPAGE_RESCHEDULE_THRESHOLD_MS) {
+    /* A real stoppage, not the brief one at a context's first start. */
+    isAudioContextSuspect = true;
+    rescheduleCuesFromNow();
+  }
+}
+
+/**
+ * During a running session, replace the cues already handed to the audio
+ * clock with the cues due from this moment on. Needed whenever the audio
+ * clock has stood still or been replaced, because cues handed over before
+ * would then sound at the wrong moments or not at all.
+ */
+function rescheduleCuesFromNow() {
+  if (timer.state !== STATE_RUNNING) {
+    return;
+  }
+  cancelScheduledSounds();
+  const elapsedSeconds = computeElapsedSeconds(performance.now());
+  resetCueIndexForTime(elapsedSeconds);
+  scheduleUpcomingCues(elapsedSeconds);
+}
+
+/**
+ * The stall check (see "The harder restart"): compare the advance of the
+ * audio clock with the advance of real time since the previous check, and
+ * record whether the audio clock is standing still.
+ */
+function checkAudioClockForStall() {
+  if (audioContext === null || audioContext.state !== "running") {
+    previousAudioClockReading = null;
+    return;
+  }
+  const presentReading = {
+    performanceMs: performance.now(),
+    audioSeconds:  audioContext.currentTime
+  };
+  if (previousAudioClockReading !== null) {
+    const realAdvanceSeconds =
+      (presentReading.performanceMs - previousAudioClockReading.performanceMs) /
+      MILLISECONDS_PER_SECOND;
+    const audioAdvanceSeconds =
+      presentReading.audioSeconds - previousAudioClockReading.audioSeconds;
+    const isStalled = audioAdvanceSeconds < realAdvanceSeconds * AUDIO_CLOCK_STALL_FRACTION;
+
+    if (isStalled && audioClockStalledSincePerformanceMs === null) {
+      audioClockStalledSincePerformanceMs = presentReading.performanceMs;
+      isAudioContextSuspect = true;
+    } else if (!isStalled && audioClockStalledSincePerformanceMs !== null) {
+      /* The clock moves again: the stall is over. */
+      audioClockStalledSincePerformanceMs = null;
+      hasCycleBeenTriedForStall = false;
+      rescheduleCuesFromNow();
+    }
+  }
+  previousAudioClockReading = presentReading;
+
+  if (audioClockStalledSincePerformanceMs !== null && !hasCycleBeenTriedForStall) {
+    /* Try the cycle: stop the context. The state-change handler asks it
+       to run again as soon as it reports that it has stopped. */
+    hasCycleBeenTriedForStall = true;
+    audioContext.suspend().catch(function () { /* the notice will follow */ });
+  }
+}
+
+/**
+ * Discard the AudioContext and make a new one (see "The harder restart").
+ * Must be called from inside a tap handler. Does nothing when there is no
+ * context yet, or when one was rebuilt a moment ago.
+ */
+function rebuildAudioContext() {
+  const nowMs = performance.now();
+  if (audioContext === null ||
+      nowMs - lastAudioRebuildPerformanceMs < AUDIO_REBUILD_MINIMUM_INTERVAL_MS) {
+    return;
+  }
+  lastAudioRebuildPerformanceMs = nowMs;
+
+  /* Silence and discard the old context. */
+  cancelScheduledSounds();
+  const discardedContext = audioContext;
+  discardedContext.removeEventListener("statechange", handleAudioContextStateChange);
+  try {
+    discardedContext.close().catch(function () { /* nothing more to do */ });
+  } catch (closeError) {
+    /* Already closed, or closing is not offered; it is abandoned anyway. */
+  }
+  audioContext = null;
+
+  /* Forget everything that belonged to the old context. */
+  for (const instrumentVoiceKey of Object.keys(instrumentVoiceWaves)) {
+    delete instrumentVoiceWaves[instrumentVoiceKey];
+  }
+  audioStoppedSincePerformanceMs = null;
+  audioClockStalledSincePerformanceMs = null;
+  hasCycleBeenTriedForStall = false;
+  previousAudioClockReading = null;
+  isAudioContextSuspect = false;
+
+  /* Make the new context and hand it the cues due from now on. */
+  unlockAudio();
+  renderSoundNotice();
+  rescheduleCuesFromNow();
+}
+
+/**
+ * Runs at every deliberate act of the user anywhere on the page: bring
+ * the sound back if it is known to be lost. While the "sound was
+ * interrupted" notice is showing, the gentler requests have already
+ * failed, so the context is rebuilt; otherwise it is merely asked to run.
+ */
+function handleAudioRecoveryGesture() {
+  if (!elements.soundNotice.hidden) {
+    rebuildAudioContext();
+  } else {
+    tryRestoreAudio();
   }
 }
 
@@ -2418,12 +2570,17 @@ function handleAudioContextStateChange() {
  * otherwise.
  */
 function renderSoundNotice() {
+  const nowMs = performance.now();
   const hasSoundBeenStoppedLong =
     audioContext !== null &&
     audioContext.state !== "running" &&
     audioStoppedSincePerformanceMs !== null &&
-    performance.now() - audioStoppedSincePerformanceMs >= AUDIO_STOPPAGE_NOTICE_DELAY_MS;
-  const isNoticeWanted = hasSoundBeenStoppedLong && isSessionActive();
+    nowMs - audioStoppedSincePerformanceMs >= AUDIO_STOPPAGE_NOTICE_DELAY_MS;
+  const hasClockBeenStalledLong =
+    audioClockStalledSincePerformanceMs !== null &&
+    nowMs - audioClockStalledSincePerformanceMs >= AUDIO_STOPPAGE_NOTICE_DELAY_MS;
+  const isNoticeWanted =
+    (hasSoundBeenStoppedLong || hasClockBeenStalledLong) && isSessionActive();
   elements.soundNotice.textContent = isNoticeWanted ? AUDIO_STOPPAGE_NOTICE_TEXT : "";
   elements.soundNotice.hidden = !isNoticeWanted;
 }
@@ -2434,9 +2591,12 @@ function renderSoundNotice() {
  */
 function runAudioRecoveryCheck() {
   if (document.hidden) {
+    /* Timers run slowly out of view; a reading taken now would mislead. */
+    previousAudioClockReading = null;
     return;
   }
   tryRestoreAudio();
+  checkAudioClockForStall();
   renderSoundNotice();
 }
 
@@ -3970,6 +4130,8 @@ function enableVoiceControl() {
  */
 function handleVisibilityChange() {
   if (document.hidden) {
+    /* Whatever takes the page out of view may also take its sound. */
+    isAudioContextSuspect = true;
     if (timer.state === STATE_RUNNING) {
       pauseSession();
       showTimerNotice("Paused: Safari went to the background or the phone was " +
@@ -4028,11 +4190,21 @@ if (getSpeechRecognitionConstructor()) {
 /* Every button tap also unlocks audio, because each tap is a user gesture
    and Safari requires one before any sound can play. */
 elements.startButton.addEventListener("click", function () {
+  /* Begin with a new sound engine if the present one may have gone silent
+     (see "The harder restart"). */
+  if (isAudioContextSuspect) {
+    rebuildAudioContext();
+  }
   unlockAudio();
   performStartCommand();
 });
 
 elements.pauseButton.addEventListener("click", function () {
+  /* A press of Resume always begins with a new sound engine, so that
+     "Pause, then Resume" brings back lost sound in every case. */
+  if (timer.state === STATE_PAUSED) {
+    rebuildAudioContext();
+  }
   unlockAudio();
   performPauseButtonCommand();
 });
@@ -4058,7 +4230,7 @@ document.addEventListener("visibilitychange", handleVisibilityChange);
 /* Bring the sound back after an interruption: at every deliberate act of
    the user, and on a timer. */
 for (const recoveryEventName of AUDIO_RECOVERY_EVENT_NAMES) {
-  document.addEventListener(recoveryEventName, tryRestoreAudio);
+  document.addEventListener(recoveryEventName, handleAudioRecoveryGesture);
 }
 window.setInterval(runAudioRecoveryCheck, AUDIO_RECOVERY_CHECK_INTERVAL_MS);
 
