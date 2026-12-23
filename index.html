@@ -518,6 +518,9 @@
 </div>
 <!-- Plain-language notice about the timer. Hidden when it has nothing to say. -->
 <div id="timer-notice" class="notice" role="status" hidden></div>
+<!-- Notice that the sound has stopped (for example after a phone call) and
+     could not be brought back without a tap. Hidden otherwise. -->
+<div id="sound-notice" class="notice" role="status" hidden></div>
 
 <!-- Primary controls. Voice control is only a second way to press these. -->
 <div id="control-bar">
@@ -540,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 58;
+const APP_VERSION_NUMBER = 59;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1370,6 +1373,32 @@ const SCHEDULER_TICK_INTERVAL_MS = 50;
    ahead of time, which makes their timing independent of JavaScript timer
    jitter. It must be comfortably larger than the tick interval. */
 const AUDIO_SCHEDULE_LOOKAHEAD_SECONDS = 0.30;
+
+/* ---- Recovery of the sound after an interruption ---------------------- */
+/* A phone call (or an alarm, or another app taking the sound output)
+   stops the page's sound engine, and Safari does not always start it
+   again afterwards. The app therefore asks for a restart itself:
+     - the moment the engine reports that it has stopped;
+     - every CHECK_INTERVAL while it remains stopped and the page is in
+       view;
+     - at every deliberate act of the user (the events named below), since
+       Safari may honor the request only then;
+     - at every voice command, and when the page returns to view.
+   NOTICE_DELAY  how long the sound may stay stopped during a session
+                 before the user is told and asked to tap. Short stoppages
+                 that mend themselves are thereby not announced.
+   RESCHEDULE_THRESHOLD  a stoppage at least this long has left the cues
+                 already handed to the audio clock at wrong moments (the
+                 audio clock stands still while stopped), so they are
+                 cancelled and handed over afresh. The brief stoppage
+                 between creating the engine and its first start is
+                 shorter than this, and its cues are left alone. */
+const AUDIO_RECOVERY_CHECK_INTERVAL_MS         = 1000;
+const AUDIO_RECOVERY_EVENT_NAMES               = ["click", "touchend", "pointerup", "keydown"];
+const AUDIO_STOPPAGE_NOTICE_DELAY_MS           = 2000;
+const AUDIO_STOPPAGE_RESCHEDULE_THRESHOLD_MS   = 250;
+const AUDIO_STOPPAGE_NOTICE_TEXT =
+  "Sound was interrupted. Tap anywhere to restore it.";
 /* A sound whose moment has already passed by more than this is skipped
    rather than played late. */
 const CUE_LATENESS_TOLERANCE_SECONDS = 0.15;
@@ -1926,6 +1955,7 @@ const elements = {
   voiceBar:           document.getElementById("voice-bar"),
   voiceStatus:        document.getElementById("voice-status"),
   timerNotice:        document.getElementById("timer-notice"),
+  soundNotice:        document.getElementById("sound-notice"),
   startButton:        document.getElementById("start-button"),
   pauseButton:        document.getElementById("pause-button"),
   stopButton:         document.getElementById("stop-button")
@@ -2297,6 +2327,10 @@ function selectPreset(presetKey) {
    created lazily by unlockAudio(), which the tap handlers call. */
 let audioContext = null;
 
+/* The moment (performance.now() time base) at which the AudioContext was
+   last found not to be running; null while it runs. */
+let audioStoppedSincePerformanceMs = null;
+
 /* Oscillators that have been scheduled but may not have finished yet.
    Kept so that Pause and Stop can silence sounds already handed to the
    audio clock. */
@@ -2318,6 +2352,11 @@ function unlockAudio() {
       audioContext = null;
       return;
     }
+    /* A new context does not run yet; from here on its state is watched,
+       so that a stoppage is noticed and mended (see "Recovery of the
+       sound after an interruption"). */
+    audioStoppedSincePerformanceMs = performance.now();
+    audioContext.addEventListener("statechange", handleAudioContextStateChange);
   }
   /* Decode the bell recording now, if it was not already done at start-up. */
   decodeBoxingBellRecording(audioContext);
@@ -2328,6 +2367,77 @@ function unlockAudio() {
   if (audioContext.state !== "running") {
     audioContext.resume().catch(function () { /* retried on the next tap */ });
   }
+}
+
+/**
+ * Ask the AudioContext to run again if it exists and has stopped. Safe to
+ * call at any time; whether the browser complies may depend on whether
+ * the call comes from a deliberate act of the user.
+ */
+function tryRestoreAudio() {
+  if (audioContext === null || audioContext.state === "running") {
+    return;
+  }
+  audioContext.resume().catch(function () { /* asked again later */ });
+}
+
+/**
+ * Runs whenever the AudioContext starts or stops.
+ */
+function handleAudioContextStateChange() {
+  if (audioContext.state !== "running") {
+    /* Stopped: note since when, and ask at once for a restart. */
+    if (audioStoppedSincePerformanceMs === null) {
+      audioStoppedSincePerformanceMs = performance.now();
+    }
+    tryRestoreAudio();
+    return;
+  }
+
+  /* Running again. */
+  const stoppageDurationMs = (audioStoppedSincePerformanceMs === null)
+    ? 0
+    : performance.now() - audioStoppedSincePerformanceMs;
+  audioStoppedSincePerformanceMs = null;
+  renderSoundNotice();
+
+  if (stoppageDurationMs >= AUDIO_STOPPAGE_RESCHEDULE_THRESHOLD_MS &&
+      timer.state === STATE_RUNNING) {
+    /* Cues handed over before or during the stoppage would now sound at
+       the wrong moments; replace them with the cues due from now on. */
+    cancelScheduledSounds();
+    const elapsedSeconds = computeElapsedSeconds(performance.now());
+    resetCueIndexForTime(elapsedSeconds);
+    scheduleUpcomingCues(elapsedSeconds);
+  }
+}
+
+/**
+ * Show the "sound was interrupted" notice when, during a session, the
+ * sound has been stopped for longer than the notice delay; hide it
+ * otherwise.
+ */
+function renderSoundNotice() {
+  const hasSoundBeenStoppedLong =
+    audioContext !== null &&
+    audioContext.state !== "running" &&
+    audioStoppedSincePerformanceMs !== null &&
+    performance.now() - audioStoppedSincePerformanceMs >= AUDIO_STOPPAGE_NOTICE_DELAY_MS;
+  const isNoticeWanted = hasSoundBeenStoppedLong && isSessionActive();
+  elements.soundNotice.textContent = isNoticeWanted ? AUDIO_STOPPAGE_NOTICE_TEXT : "";
+  elements.soundNotice.hidden = !isNoticeWanted;
+}
+
+/**
+ * The periodic check: while the page is in view, ask a stopped
+ * AudioContext to run again and bring the notice up to date.
+ */
+function runAudioRecoveryCheck() {
+  if (document.hidden) {
+    return;
+  }
+  tryRestoreAudio();
+  renderSoundNotice();
 }
 
 /**
@@ -3666,6 +3776,9 @@ function isPresetVoiceCommand(commandWord) {
  * Carry out one recognized command word.
  */
 function executeVoiceCommand(commandWord) {
+  /* A spoken command is no tap, but it is a good moment to ask for the
+     sound back if it has stopped. */
+  tryRestoreAudio();
   if (isPresetVoiceCommand(commandWord)) {
     selectPreset(VOICE_COMMAND_PRESETS[commandWord]);
   } else if (commandWord === VOICE_COMMAND_START || commandWord === VOICE_COMMAND_BEGIN) {
@@ -3873,6 +3986,8 @@ function handleVisibilityChange() {
     if (voice.isWanted) {
       startRecognitionSession();
     }
+    /* The sound may have been stopped while the page was away. */
+    tryRestoreAudio();
   }
 }
 
@@ -3939,6 +4054,13 @@ elements.voiceToggleButton.addEventListener("click", function () {
 });
 
 document.addEventListener("visibilitychange", handleVisibilityChange);
+
+/* Bring the sound back after an interruption: at every deliberate act of
+   the user, and on a timer. */
+for (const recoveryEventName of AUDIO_RECOVERY_EVENT_NAMES) {
+  document.addEventListener(recoveryEventName, tryRestoreAudio);
+}
+window.setInterval(runAudioRecoveryCheck, AUDIO_RECOVERY_CHECK_INTERVAL_MS);
 
 /* Runs when the whole script has loaded: the recording's data is defined
    at the very end of the script, after this line. */
