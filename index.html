@@ -543,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 62;
+const APP_VERSION_NUMBER = 63;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1479,10 +1479,26 @@ const VOICE_COMMAND_COOLDOWN_MS = 1500;
 const VOICE_WATCHDOG_SILENCE_MS = 30000;
 const VOICE_WATCHDOG_CHECK_INTERVAL_MS = 5000;
 /* If recognition sessions keep ending this quickly, this many times in a
-   row, speech recognition is not really working, and voice control turns
-   itself off instead of restarting forever. */
+   row, the microphone is not to be had at the moment (a phone call has
+   it, for example). Voice control then stops restarting at once and
+   waits instead (see below). */
 const VOICE_SHORT_SESSION_THRESHOLD_MS = 1000;
 const VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS = 5;
+/* Waiting for the microphone. While something else has the microphone,
+   voice control stays switched on and tries again every RETRY_INTERVAL,
+   showing WAITING_MESSAGE meanwhile. It also tries at once when the sound
+   comes back after an interruption and at every tap on the page. It goes
+   back to listening by itself as soon as a recognition session holds.
+     AUDIO_STOPPAGE_MINIMUM  when the page's sound returns after having
+         been stopped at least this long, the stoppage is taken to have
+         been a real interruption such as a call, and a fresh recognition
+         session is started even if the old one seems alive, since it may
+         have gone deaf. Shorter stoppages are ignored here, because
+         starting to listen can itself stop the sound for a moment, and
+         that must not restart the listening in a circle. */
+const VOICE_WAITING_RETRY_INTERVAL_MS = 3000;
+const VOICE_WAITING_MESSAGE = "Waiting for the microphone\u2026";
+const VOICE_RESTART_AUDIO_STOPPAGE_MINIMUM_MS = 3000;
 /* The voice status shows at most this many characters of what was heard,
    taken from the END, so the newest words are always visible in the
    space beside the voice button. */
@@ -2450,6 +2466,11 @@ function handleAudioContextStateChange(stateChangeEvent) {
     isAudioContextSuspect = true;
     rescheduleCuesFromNow();
   }
+  if (stoppageDurationMs >= VOICE_RESTART_AUDIO_STOPPAGE_MINIMUM_MS && voice.isWanted) {
+    /* An interruption such as a call has ended. Whatever took the sound
+       took the microphone too, so listen afresh. */
+    startRecognitionSession();
+  }
 }
 
 /**
@@ -2557,6 +2578,7 @@ function rebuildAudioContext() {
  * failed, so the context is rebuilt; otherwise it is merely asked to run.
  */
 function handleAudioRecoveryGesture() {
+  retryVoiceIfWaiting();
   if (!elements.soundNotice.hidden) {
     rebuildAudioContext();
   } else {
@@ -3725,6 +3747,9 @@ const voice = {
   sessionStartPerformanceMs: 0,
   /* Count of recognition sessions in a row that ended almost at once. */
   consecutiveShortSessions: 0,
+  /* True while voice control is switched on but the microphone is not to
+     be had, and new attempts are being made at intervals. */
+  isWaitingForMicrophone: false,
   /* For each result slot of the current recognizer, how many command
      words have already been acted on. The recognizer re-reports the same
      words as it refines a transcript; this prevents acting on them twice. */
@@ -3868,6 +3893,7 @@ function renderVoiceToggle() {
  */
 function disableVoiceControl(reasonText) {
   voice.isWanted = false;
+  voice.isWaitingForMicrophone = false;
   window.clearTimeout(voice.restartTimeoutHandle);
   window.clearInterval(voice.watchdogIntervalHandle);
   voice.watchdogIntervalHandle = null;
@@ -3963,6 +3989,9 @@ function executeVoiceCommand(commandWord) {
  */
 function handleRecognitionResult(recognitionEvent) {
   voice.lastEventPerformanceMs = performance.now();
+  /* Something was heard, so the microphone is to be had again. */
+  voice.consecutiveShortSessions = 0;
+  endWaitingForMicrophone();
   /* Hearing anything at all proves the recognizer is working. */
   voice.consecutiveShortSessions = 0;
 
@@ -4012,7 +4041,8 @@ function handleRecognitionError(errorEvent) {
     disableVoiceControl("microphone or speech recognition access was refused; to be " +
                         "asked again, reload the page and tap the microphone button");
   } else if (errorCode === "audio-capture") {
-    disableVoiceControl("no microphone is available");
+    /* Something else has the microphone, such as a phone call. */
+    waitForMicrophone();
   } else if (errorCode === "language-not-supported") {
     disableVoiceControl("speech recognition does not support English on this device");
   }
@@ -4039,13 +4069,60 @@ function handleRecognitionEnd() {
     voice.consecutiveShortSessions = 0;
   }
   if (voice.consecutiveShortSessions >= VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS) {
-    disableVoiceControl("speech recognition keeps stopping on this device");
+    /* The count is left standing, so that while this lasts each further
+       short session leads straight back to waiting. */
+    waitForMicrophone();
     return;
+  }
+  if (voice.consecutiveShortSessions === 0) {
+    /* A session that held: the microphone is to be had again. */
+    endWaitingForMicrophone();
   }
 
   window.clearTimeout(voice.restartTimeoutHandle);
   voice.restartTimeoutHandle =
     window.setTimeout(startRecognitionSession, VOICE_RESTART_DELAY_MS);
+}
+
+/**
+ * Enter (or stay in) the waiting state: drop the recognizer, say so on
+ * screen, and try again after the retry interval.
+ */
+function waitForMicrophone() {
+  if (!voice.isWanted) {
+    return;
+  }
+  voice.isWaitingForMicrophone = true;
+  discardRecognizer();
+  showVoiceMessage(VOICE_WAITING_MESSAGE);
+  window.clearTimeout(voice.restartTimeoutHandle);
+  voice.restartTimeoutHandle =
+    window.setTimeout(startRecognitionSession, VOICE_WAITING_RETRY_INTERVAL_MS);
+}
+
+/**
+ * Leave the waiting state, if in it, and show that the app is listening
+ * again.
+ */
+function endWaitingForMicrophone() {
+  if (!voice.isWaitingForMicrophone) {
+    return;
+  }
+  voice.isWaitingForMicrophone = false;
+  showVoiceTranscriptOr(VOICE_LISTENING_MESSAGE);
+}
+
+/**
+ * While waiting for the microphone and between attempts, make the next
+ * attempt now. Called when there is reason to think the microphone has
+ * become free: the sound has come back, or the user has tapped the page.
+ */
+function retryVoiceIfWaiting() {
+  if (voice.isWanted && voice.isWaitingForMicrophone && voice.recognizer === null) {
+    /* This attempt takes the place of the one that was scheduled. */
+    window.clearTimeout(voice.restartTimeoutHandle);
+    startRecognitionSession();
+  }
 }
 
 /**
@@ -4066,6 +4143,17 @@ function startRecognitionSession() {
     recognizer.interimResults = true;   /* react before the phrase is final */
     recognizer.onstart = function () {
       voice.lastEventPerformanceMs = performance.now();
+      if (voice.isWaitingForMicrophone) {
+        /* An attempt made while waiting has started. If this same session
+           is still alive once it is no longer "short", the microphone is
+           to be had again. */
+        window.setTimeout(function () {
+          if (voice.recognizer === recognizer) {
+            voice.consecutiveShortSessions = 0;
+            endWaitingForMicrophone();
+          }
+        }, VOICE_SHORT_SESSION_THRESHOLD_MS);
+      }
     };
     recognizer.onresult = handleRecognitionResult;
     recognizer.onerror = handleRecognitionError;
@@ -4078,7 +4166,12 @@ function startRecognitionSession() {
     recognizer.start();
   } catch (startError) {
     voice.recognizer = null;
-    disableVoiceControl("speech recognition could not be started");
+    if (voice.isWaitingForMicrophone) {
+      /* Still not to be had; keep waiting. */
+      waitForMicrophone();
+    } else {
+      disableVoiceControl("speech recognition could not be started");
+    }
   }
 }
 
@@ -4090,7 +4183,14 @@ function runVoiceWatchdog() {
   if (!voice.isWanted || document.hidden) {
     return;
   }
-  if (performance.now() - voice.lastEventPerformanceMs > VOICE_WATCHDOG_SILENCE_MS) {
+  const nowMs = performance.now();
+  if (voice.isWaitingForMicrophone && voice.recognizer !== null &&
+      nowMs - voice.sessionStartPerformanceMs >= VOICE_SHORT_SESSION_THRESHOLD_MS) {
+    /* The session begun while waiting has held: listening again. */
+    voice.consecutiveShortSessions = 0;
+    endWaitingForMicrophone();
+  }
+  if (nowMs - voice.lastEventPerformanceMs > VOICE_WATCHDOG_SILENCE_MS) {
     startRecognitionSession();
   }
 }
@@ -4105,6 +4205,7 @@ function enableVoiceControl() {
     return;
   }
   voice.isWanted = true;
+  voice.isWaitingForMicrophone = false;
   voice.consecutiveShortSessions = 0;
   applyAudioSessionType(true);
   renderVoiceToggle();

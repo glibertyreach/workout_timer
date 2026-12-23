@@ -197,8 +197,12 @@ are left out so that no two sounds overlap.
   the sound engine with a new one. A signal that fell due while the sound
   was away is skipped, not played late. **If the sound is gone and no
   notice appears, press Pause and then Resume**: Resume always starts a
-  new sound engine. All of this has been checked only with simulated
-  interruptions, not with a real call.
+  new sound engine. On the iPhone this was tested on, the sound came back
+  by itself after a call (Version 60). Voice control, if it was on, stays
+  on through a call: while the call has the microphone the app shows
+  "Waiting for the microphone…" and keeps trying, and it listens again
+  afterwards (since Version 63; checked only with a simulated
+  interruption, not with a real call).
 - **Earbud presses do nothing.** A press on an earbud, such as the stem of
   an AirPod, does not pause or resume the timer; Safari may show a message
   of its own in response. An attempt to make a press pause and resume the
