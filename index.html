@@ -561,7 +561,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 68;
+const APP_VERSION_NUMBER = 69;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1517,27 +1517,18 @@ const VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS = 5;
          would then restart the listening in a circle (Version 63 did
          this, and voice control stopped working). Instead the session is
          given this long to show any sign of life (any recognizer event);
-         only if it shows none is it replaced, once. */
+         only if it shows none is it replaced, once.
+           Once, and then left alone: on the iPhone this was tested on,
+         the session that replaces a deaf one cannot get the microphone
+         either, but Safari notices that after 20 seconds, reports an
+         "audio-capture" error and lets the microphone go, and the session
+         begun after that works. Replacing sessions more often than every
+         20 seconds (Version 68 did, every 7.5 seconds) keeps Safari from
+         ever reaching that point. */
 const VOICE_WAITING_RETRY_INTERVAL_MS = 1500;
 const VOICE_WAITING_MESSAGE = "Waiting for the microphone\u2026";
 const VOICE_RESTART_AUDIO_STOPPAGE_MINIMUM_MS = 3000;
-const VOICE_DEAFNESS_GRACE_MS = 6000;
-/* The hard restart of listening. On the iPhone this was tested on, the
-   listening sessions begun after a phone call "start" but hear nothing,
-   and replacing such a session at once with a new one does not help: the
-   new one is deaf too. What did work there was a session begun a moment
-   after the phone itself had torn the microphone down. The hard restart
-   imitates that: the session is dropped, the page tells Safari that it
-   only plays sound (which should make Safari let go of the microphone),
-   and after HARD_RESTART_GAP it asks for the microphone again and begins
-   a new session.
-     A hard restart is made when the page returns to view, and again each
-   time a session has shown no sign of life for DEAFNESS_GRACE, up to
-   DEAFNESS_MAXIMUM_RESTARTS times in a row. (A healthy session in a
-   quiet room may show no sign of life either, so the number is bounded;
-   after that, only the 30-second check remains.) */
-const VOICE_HARD_RESTART_GAP_MS          = 1500;
-const VOICE_DEAFNESS_MAXIMUM_RESTARTS    = 6;
+const VOICE_DEAFNESS_GRACE_MS = 8000;
 /* While waiting for the microphone, an attempt that has not even reported
    that it started within this time is taken to have hung, and is given
    up for the next attempt. (Only while waiting: when voice control is
@@ -1561,11 +1552,12 @@ const VOICE_WAITING_START_TIMEOUT_MS = 3000;
      hung          an attempt never started and was given up
      wait          the app began waiting for the microphone
      listening     the app decided that it was listening again
-     hard-restart  the microphone was let go, to be asked for again
-                   after a gap (on return, and after each deaf session)
-     deaf-give-up  too many hard restarts in a row; no more are made
+     deaf-replace  a session with no sign of life was replaced (8 s check)
      30s-replace   a session with no events at all was replaced (30 s check)
      sound:<state> the sound engine changed state
+     clock-stalled the sound engine's clock was found standing still
+     clock-moving  the sound engine's clock was found moving again
+     cycle         the app stopped the sound engine in order to restart it
    To remove the diagnostic: set ENABLED to false, or delete everything
    marked DIAGNOSTIC. MAXIMUM_ENTRIES bounds the record; the oldest
    entries are dropped first. */
@@ -2591,8 +2583,10 @@ function checkAudioClockForStall() {
     if (isStalled && audioClockStalledSincePerformanceMs === null) {
       audioClockStalledSincePerformanceMs = presentReading.performanceMs;
       isAudioContextSuspect = true;
+      recordVoiceDiagnostic("clock-stalled");
     } else if (!isStalled && audioClockStalledSincePerformanceMs !== null) {
       /* The clock moves again: the stall is over. */
+      recordVoiceDiagnostic("clock-moving");
       audioClockStalledSincePerformanceMs = null;
       hasCycleBeenTriedForStall = false;
       rescheduleCuesFromNow();
@@ -2600,10 +2594,21 @@ function checkAudioClockForStall() {
   }
   previousAudioClockReading = presentReading;
 
-  if (audioClockStalledSincePerformanceMs !== null && !hasCycleBeenTriedForStall) {
+  if (audioClockStalledSincePerformanceMs !== null && !hasCycleBeenTriedForStall &&
+      !voice.isWanted) {
     /* Try the cycle: stop the context. The state-change handler asks it
-       to run again as soon as it reports that it has stopped. */
+       to run again as soon as it reports that it has stopped.
+         Not while voice control is on. When a listening session begins,
+       Safari rearranges the phone's sound for the microphone, and the
+       audio clock stands still for a moment while it does. A cycle at
+       that moment was seen (Versions 60 to 68, on an iPhone, after a
+       phone call) to coincide with the listening session going deaf, and
+       with every later session failing until Safari gave the microphone
+       up of its own accord, which took from one to two and a half
+       minutes. With voice control on, a stall is therefore left to pass;
+       if it does not pass, the notice asks for a tap, as usual. */
     hasCycleBeenTriedForStall = true;
+    recordVoiceDiagnostic("cycle");
     audioContext.suspend().catch(function () { /* the notice will follow */ });
   }
 }
@@ -2697,8 +2702,6 @@ function runAudioRecoveryCheck() {
   tryRestoreAudio();
   checkAudioClockForStall();
   renderSoundNotice();
-  /* The same once-a-second beat serves the watch on the listening. */
-  checkVoiceForDeafness();
 }
 
 /**
@@ -3859,9 +3862,6 @@ const voice = {
      (performance.now() time base), while it is still to be seen whether
      the recognition session survived it; null otherwise. */
   soundReturnedPerformanceMs: null,
-  /* How many hard restarts in a row have been made for want of a sign of
-     life (see VOICE_DEAFNESS_MAXIMUM_RESTARTS). */
-  deafnessRestartCount: 0,
   /* For each result slot of the current recognizer, how many command
      words have already been acted on. The recognizer re-reports the same
      words as it refines a transcript; this prevents acting on them twice. */
@@ -4352,60 +4352,6 @@ function startRecognitionSession() {
 }
 
 /**
- * The hard restart of listening (see VOICE_HARD_RESTART_GAP_MS): drop the
- * session, let go of the microphone, and after the gap ask for it again
- * and begin a new session. Meanwhile the voice line shows that the app is
- * waiting.
- */
-function hardRestartRecognition() {
-  if (!voice.isWanted) {
-    return;
-  }
-  recordVoiceDiagnostic("hard-restart");
-  discardRecognizer();
-  window.clearTimeout(voice.restartTimeoutHandle);
-  voice.isWaitingForMicrophone = true;
-  showVoiceMessage(VOICE_WAITING_MESSAGE);
-  applyAudioSessionType(false);
-  /* The session to come is watched for signs of life from its start. */
-  voice.soundReturnedPerformanceMs = performance.now() + VOICE_HARD_RESTART_GAP_MS;
-  voice.restartTimeoutHandle = window.setTimeout(function () {
-    if (!voice.isWanted || document.hidden) {
-      return;
-    }
-    applyAudioSessionType(true);
-    startRecognitionSession();
-  }, VOICE_HARD_RESTART_GAP_MS);
-}
-
-/**
- * The deafness check, run once a second while a session is being watched
- * for signs of life: if it has shown one, stop watching; if it has shown
- * none for the grace time, make a hard restart, unless too many have been
- * made in a row already.
- */
-function checkVoiceForDeafness() {
-  if (!voice.isWanted || document.hidden || voice.soundReturnedPerformanceMs === null) {
-    return;
-  }
-  const nowMs = performance.now();
-  if (voice.lastSignOfLifePerformanceMs > voice.soundReturnedPerformanceMs) {
-    /* A sign of life: the session is at work. */
-    voice.soundReturnedPerformanceMs = null;
-    voice.deafnessRestartCount = 0;
-  } else if (nowMs - voice.soundReturnedPerformanceMs >= VOICE_DEAFNESS_GRACE_MS) {
-    if (voice.deafnessRestartCount >= VOICE_DEAFNESS_MAXIMUM_RESTARTS) {
-      /* Enough; from here on only the 30-second check remains. */
-      voice.soundReturnedPerformanceMs = null;
-      recordVoiceDiagnostic("deaf-give-up");
-    } else {
-      voice.deafnessRestartCount += 1;
-      hardRestartRecognition();
-    }
-  }
-}
-
-/**
  * Watchdog: if the recognizer has been completely silent (no events of
  * any kind) for too long, assume it has hung, and replace it.
  */
@@ -4414,6 +4360,18 @@ function runVoiceWatchdog() {
     return;
   }
   const nowMs = performance.now();
+  if (voice.soundReturnedPerformanceMs !== null) {
+    if (voice.lastSignOfLifePerformanceMs > voice.soundReturnedPerformanceMs) {
+      /* A sign of life since the sound came back: the session survived. */
+      voice.soundReturnedPerformanceMs = null;
+    } else if (nowMs - voice.soundReturnedPerformanceMs >= VOICE_DEAFNESS_GRACE_MS) {
+      /* No sign of life: replace the session, once. */
+      voice.soundReturnedPerformanceMs = null;
+      recordVoiceDiagnostic("deaf-replace");
+      startRecognitionSession();
+      return;
+    }
+  }
   if (nowMs - voice.lastEventPerformanceMs > VOICE_WATCHDOG_SILENCE_MS) {
     recordVoiceDiagnostic("30s-replace");
     startRecognitionSession();
@@ -4431,7 +4389,6 @@ function enableVoiceControl() {
   }
   voice.isWanted = true;
   voice.isWaitingForMicrophone = false;
-  voice.deafnessRestartCount = 0;
   voice.consecutiveShortSessions = 0;
   applyAudioSessionType(true);
   renderVoiceToggle();
@@ -4482,8 +4439,10 @@ function handleVisibilityChange() {
          have the microphone for some seconds. So the app does not claim
          to be listening yet: it shows that it is waiting, tries at once,
          and says "listening" only when a recognition session has held. */
-      voice.deafnessRestartCount = 0;
-      hardRestartRecognition();
+      voice.isWaitingForMicrophone = true;
+      voice.soundReturnedPerformanceMs = performance.now();
+      showVoiceMessage(VOICE_WAITING_MESSAGE);
+      startRecognitionSession();
     }
     /* The sound may have been stopped while the page was away. */
     tryRestoreAudio();
