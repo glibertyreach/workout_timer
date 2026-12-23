@@ -185,10 +185,12 @@ are left out so that no two sounds overlap.
   On the iPhone, Safari grants this only after you have tapped the page once.
   Until then the version line reads "Screen may sleep". Low Power Mode can
   also cause a refusal.
-- **Leaving the page pauses the session.** If you switch apps, lock the
-  phone, or the screen sleeps, the session pauses and a notice explains why
-  when you return. Press Resume to carry on. The timer cannot run in the
-  background.
+- **Leaving the page pauses the session; returning resumes it.** If you
+  switch apps, lock the phone, take a call that fills the screen, or the
+  screen sleeps, the session pauses at that moment. When the page is back
+  in view it carries on by itself from where it paused (since Version 66).
+  A session you paused yourself stays paused until you resume it. The
+  timer cannot run in the background.
 - **A phone call during a session.** A call takes the sound away from the
   timer, and Safari does not always give it back. The app asks for the
   sound back by itself. If that fails for more than a couple of seconds,

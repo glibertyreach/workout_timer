@@ -543,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 65;
+const APP_VERSION_NUMBER = 66;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -3220,6 +3220,18 @@ function cancelScheduledSounds() {
    whenever the page is hidden, so it is re-requested on return. */
 let screenWakeLock = null;
 
+/* What happens to a session that was paused because the page went out of
+   view (a phone call took the screen, the user switched apps, the phone
+   was locked). When true, the session resumes by itself the moment the
+   page is back in view, from the point at which it was paused. When
+   false, it stays paused, with a notice, until the user resumes it. A
+   session the user paused is never resumed automatically. */
+const RESUME_AUTOMATICALLY_ON_RETURN_TO_PAGE = true;
+
+/* True while the session is paused because the page went out of view, as
+   opposed to having been paused by the user. */
+let isPausedByLeavingPage = false;
+
 /* When true, the screen is kept on for as long as the page is in view,
    including the setup view. When false, it is kept on only during a
    session (running or paused), and the phone may sleep in the setup view. */
@@ -3449,8 +3461,12 @@ function runSchedulerTick() {
      is paused at the last moment it was known to be running. */
   if (nowMs - timer.previousTickPerformanceMs > SUSPENSION_GAP_THRESHOLD_MS) {
     pauseSession(computeElapsedSeconds(timer.previousTickPerformanceMs));
+    isPausedByLeavingPage = true;
     showTimerNotice("Paused: the timer was interrupted while Safari was in the " +
                     "background or the phone was locked. Press Resume to continue.");
+    /* The freeze is discovered only once the page runs again. If it is in
+       view by now, the session goes straight on from where it froze. */
+    resumeIfPausedByLeavingPage();
     return;
   }
   timer.previousTickPerformanceMs = nowMs;
@@ -3527,6 +3543,9 @@ function pauseSession(elapsedSecondsAtPause) {
     : elapsedSecondsAtPause;
 
   timer.state = STATE_PAUSED;
+  /* A pause counts as the user's own unless the caller marks it otherwise
+     afterwards (see isPausedByLeavingPage). */
+  isPausedByLeavingPage = false;
   timer.elapsedAtAnchorSeconds = Math.min(frozenElapsedSeconds, timer.timelineLengthSeconds);
   stopSchedulerLoop();
   cancelScheduledSounds();
@@ -3545,6 +3564,7 @@ function resumeSession() {
   timer.previousTickPerformanceMs = timer.anchorPerformanceMs;
   resetCueIndexForTime(timer.elapsedAtAnchorSeconds);
   timer.state = STATE_RUNNING;
+  isPausedByLeavingPage = false;
 
   hideTimerNotice();
   acquireScreenWakeLock();
@@ -3562,6 +3582,7 @@ function stopSession() {
     return;
   }
   timer.state = STATE_IDLE;
+  isPausedByLeavingPage = false;
   stopSchedulerLoop();
   cancelScheduledSounds();
   releaseScreenWakeLock();
@@ -4276,6 +4297,7 @@ function handleVisibilityChange() {
     isAudioContextSuspect = true;
     if (timer.state === STATE_RUNNING) {
       pauseSession();
+      isPausedByLeavingPage = true;
       showTimerNotice("Paused: Safari went to the background or the phone was " +
                       "locked. Press Resume to continue.");
     }
@@ -4299,6 +4321,20 @@ function handleVisibilityChange() {
     }
     /* The sound may have been stopped while the page was away. */
     tryRestoreAudio();
+    resumeIfPausedByLeavingPage();
+  }
+}
+
+/**
+ * Resume a session that was paused because the page went out of view,
+ * provided the page is in view again and automatic resumption is wanted
+ * (see RESUME_AUTOMATICALLY_ON_RETURN_TO_PAGE). Otherwise do nothing; the
+ * notice then tells the user to press Resume.
+ */
+function resumeIfPausedByLeavingPage() {
+  if (RESUME_AUTOMATICALLY_ON_RETURN_TO_PAGE && isPausedByLeavingPage &&
+      !document.hidden && timer.state === STATE_PAUSED) {
+    resumeSession();
   }
 }
 
