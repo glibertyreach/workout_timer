@@ -543,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 64;
+const APP_VERSION_NUMBER = 65;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1500,10 +1500,16 @@ const VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS = 5;
          this, and voice control stopped working). Instead the session is
          given this long to show any sign of life (any recognizer event);
          only if it shows none is it replaced, once. */
-const VOICE_WAITING_RETRY_INTERVAL_MS = 3000;
+const VOICE_WAITING_RETRY_INTERVAL_MS = 1500;
 const VOICE_WAITING_MESSAGE = "Waiting for the microphone\u2026";
 const VOICE_RESTART_AUDIO_STOPPAGE_MINIMUM_MS = 3000;
 const VOICE_DEAFNESS_GRACE_MS = 8000;
+/* While waiting for the microphone, an attempt that has not even reported
+   that it started within this time is taken to have hung, and is given
+   up for the next attempt. (Only while waiting: when voice control is
+   first turned on, Safari may be showing its permission question, and the
+   start is then rightly late.) */
+const VOICE_WAITING_START_TIMEOUT_MS = 3000;
 /* The voice status shows at most this many characters of what was heard,
    taken from the END, so the newest words are always visible in the
    space beside the voice button. */
@@ -3750,6 +3756,11 @@ const voice = {
   recognizer: null,
   /* performance.now() of the most recent recognizer event of any kind. */
   lastEventPerformanceMs: 0,
+  /* performance.now() of the most recent recognizer event that shows the
+     session is really at work: something heard, an error, or an end. The
+     report that a session has started does not count, since a session
+     can start and then hear nothing. */
+  lastSignOfLifePerformanceMs: 0,
   /* performance.now() at which the current recognition session started. */
   sessionStartPerformanceMs: 0,
   /* Count of recognition sessions in a row that ended almost at once. */
@@ -4001,6 +4012,7 @@ function executeVoiceCommand(commandWord) {
  */
 function handleRecognitionResult(recognitionEvent) {
   voice.lastEventPerformanceMs = performance.now();
+  voice.lastSignOfLifePerformanceMs = voice.lastEventPerformanceMs;
   /* Something was heard, so the microphone is to be had again. */
   voice.consecutiveShortSessions = 0;
   endWaitingForMicrophone();
@@ -4045,6 +4057,7 @@ function handleRecognitionResult(recognitionEvent) {
  */
 function handleRecognitionError(errorEvent) {
   voice.lastEventPerformanceMs = performance.now();
+  voice.lastSignOfLifePerformanceMs = voice.lastEventPerformanceMs;
   const errorCode = errorEvent.error;
   if (errorCode === "not-allowed" || errorCode === "service-not-allowed") {
     /* The browser, not this page, decides whether to ask again. A tap on
@@ -4069,6 +4082,7 @@ function handleRecognitionError(errorEvent) {
 function handleRecognitionEnd() {
   const nowMs = performance.now();
   voice.lastEventPerformanceMs = nowMs;
+  voice.lastSignOfLifePerformanceMs = nowMs;
   voice.recognizer = null;
   if (!voice.isWanted) {
     return;
@@ -4153,7 +4167,17 @@ function startRecognitionSession() {
     recognizer.lang = VOICE_RECOGNITION_LANGUAGE;
     recognizer.continuous = true;       /* keep listening across phrases   */
     recognizer.interimResults = true;   /* react before the phrase is final */
+    let hasReportedStart = false;
+    if (voice.isWaitingForMicrophone) {
+      window.setTimeout(function () {
+        if (voice.recognizer === recognizer && !hasReportedStart) {
+          /* This attempt has hung; go on to the next. */
+          waitForMicrophone();
+        }
+      }, VOICE_WAITING_START_TIMEOUT_MS);
+    }
     recognizer.onstart = function () {
+      hasReportedStart = true;
       voice.lastEventPerformanceMs = performance.now();
       if (voice.isWaitingForMicrophone) {
         /* An attempt made while waiting has started. If this same session
@@ -4196,14 +4220,8 @@ function runVoiceWatchdog() {
     return;
   }
   const nowMs = performance.now();
-  if (voice.isWaitingForMicrophone && voice.recognizer !== null &&
-      nowMs - voice.sessionStartPerformanceMs >= VOICE_SHORT_SESSION_THRESHOLD_MS) {
-    /* The session begun while waiting has held: listening again. */
-    voice.consecutiveShortSessions = 0;
-    endWaitingForMicrophone();
-  }
   if (voice.soundReturnedPerformanceMs !== null) {
-    if (voice.lastEventPerformanceMs > voice.soundReturnedPerformanceMs) {
+    if (voice.lastSignOfLifePerformanceMs > voice.soundReturnedPerformanceMs) {
       /* A sign of life since the sound came back: the session survived. */
       voice.soundReturnedPerformanceMs = null;
     } else if (nowMs - voice.soundReturnedPerformanceMs >= VOICE_DEAFNESS_GRACE_MS) {
@@ -4270,6 +4288,13 @@ function handleVisibilityChange() {
       acquireScreenWakeLock();
     }
     if (voice.isWanted) {
+      /* Whatever took the page away (a phone call, for one) may still
+         have the microphone for some seconds. So the app does not claim
+         to be listening yet: it shows that it is waiting, tries at once,
+         and says "listening" only when a recognition session has held. */
+      voice.isWaitingForMicrophone = true;
+      voice.soundReturnedPerformanceMs = performance.now();
+      showVoiceMessage(VOICE_WAITING_MESSAGE);
       startRecognitionSession();
     }
     /* The sound may have been stopped while the page was away. */
