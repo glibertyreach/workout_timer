@@ -561,7 +561,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 69;
+const APP_VERSION_NUMBER = 70;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1535,6 +1535,22 @@ const VOICE_DEAFNESS_GRACE_MS = 8000;
    first turned on, Safari may be showing its permission question, and the
    start is then rightly late.) */
 const VOICE_WAITING_START_TIMEOUT_MS = 3000;
+/* Sound first, then listening. On the iPhone this was tested on, the
+   sound engine sometimes comes back from a phone call "running" but with
+   its clock standing still, and silent. The cure is the cycle (stop it,
+   start it again), but a cycle made while a listening session is alive
+   leaves that session deaf. So when the page returns to view, and when
+   the sound engine is rebuilt, the order is fixed: no listening session
+   is begun until the sound engine has been seen to work (cycled first if
+   its clock stands still); only then is listening begun.
+     CHECK_INTERVAL  how often the sound engine is looked at meanwhile;
+                     also the stretch of time over which its clock must
+                     be seen to advance
+     MAXIMUM_WAIT    if the sound engine is still not working after this
+                     long, listening is begun regardless, since voice
+                     control without sound is better than neither */
+const VOICE_SOUND_CHECK_INTERVAL_MS     = 400;
+const VOICE_SOUND_CHECK_MAXIMUM_WAIT_MS = 5000;
 
 /* DIAGNOSTIC (temporary). Voice control is slow to come back after a
    phone call, for a reason that cannot be seen from outside the phone.
@@ -1558,6 +1574,10 @@ const VOICE_WAITING_START_TIMEOUT_MS = 3000;
      clock-stalled the sound engine's clock was found standing still
      clock-moving  the sound engine's clock was found moving again
      cycle         the app stopped the sound engine in order to restart it
+     sound-ok      the sound engine was seen to work; listening may begin
+     sound-none    there is no sound engine yet; listening may begin
+     sound-check-timeout  the sound engine did not come to work in time;
+                   listening begins regardless
    To remove the diagnostic: set ENABLED to false, or delete everything
    marked DIAGNOSTIC. MAXIMUM_ENTRIES bounds the record; the oldest
    entries are dropped first. */
@@ -2595,7 +2615,7 @@ function checkAudioClockForStall() {
   previousAudioClockReading = presentReading;
 
   if (audioClockStalledSincePerformanceMs !== null && !hasCycleBeenTriedForStall &&
-      !voice.isWanted) {
+      !voice.isWanted && !voice.isAwaitingSoundCheck) {
     /* Try the cycle: stop the context. The state-change handler asks it
        to run again as soon as it reports that it has stopped.
          Not while voice control is on. When a listening session begins,
@@ -2606,7 +2626,9 @@ function checkAudioClockForStall() {
        with every later session failing until Safari gave the microphone
        up of its own accord, which took from one to two and a half
        minutes. With voice control on, a stall is therefore left to pass;
-       if it does not pass, the notice asks for a tap, as usual. */
+       if it does not pass, the notice asks for a tap, as usual. (When
+       the page returns to view, the stall is dealt with BEFORE listening
+       begins; see beginSoundThenVoice.) */
     hasCycleBeenTriedForStall = true;
     recordVoiceDiagnostic("cycle");
     audioContext.suspend().catch(function () { /* the notice will follow */ });
@@ -2651,6 +2673,9 @@ function rebuildAudioContext() {
   unlockAudio();
   renderSoundNotice();
   rescheduleCuesFromNow();
+  /* A new sound engine may upset a listening session that is alive, so
+     listening is begun anew once the engine is seen to work. */
+  beginSoundThenVoice();
 }
 
 /**
@@ -3858,6 +3883,9 @@ const voice = {
   /* True while voice control is switched on but the microphone is not to
      be had, and new attempts are being made at intervals. */
   isWaitingForMicrophone: false,
+  /* True while listening is being held back until the sound engine has
+     been seen to work (see VOICE_SOUND_CHECK_INTERVAL_MS). */
+  isAwaitingSoundCheck: false,
   /* When the page's sound last came back from a long stoppage
      (performance.now() time base), while it is still to be seen whether
      the recognition session survived it; null otherwise. */
@@ -4006,6 +4034,7 @@ function renderVoiceToggle() {
 function disableVoiceControl(reasonText) {
   voice.isWanted = false;
   voice.isWaitingForMicrophone = false;
+  voice.isAwaitingSoundCheck = false;
   voice.soundReturnedPerformanceMs = null;
   window.clearTimeout(voice.restartTimeoutHandle);
   window.clearInterval(voice.watchdogIntervalHandle);
@@ -4268,11 +4297,88 @@ function endWaitingForMicrophone() {
  * become free: the sound has come back, or the user has tapped the page.
  */
 function retryVoiceIfWaiting() {
-  if (voice.isWanted && voice.isWaitingForMicrophone && voice.recognizer === null) {
+  if (voice.isWanted && voice.isWaitingForMicrophone && voice.recognizer === null &&
+      !voice.isAwaitingSoundCheck) {
     /* This attempt takes the place of the one that was scheduled. */
     window.clearTimeout(voice.restartTimeoutHandle);
     startRecognitionSession();
   }
+}
+
+/**
+ * Sound first, then listening (see VOICE_SOUND_CHECK_INTERVAL_MS): drop
+ * any listening session, see to it that the sound engine works, and only
+ * then begin to listen. Meanwhile the voice line shows that the app is
+ * waiting.
+ */
+function beginSoundThenVoice() {
+  if (!voice.isWanted) {
+    return;
+  }
+  discardRecognizer();
+  window.clearTimeout(voice.restartTimeoutHandle);
+  voice.isWaitingForMicrophone = true;
+  voice.isAwaitingSoundCheck = true;
+  showVoiceMessage(VOICE_WAITING_MESSAGE);
+
+  const checkStartedPerformanceMs = performance.now();
+  /* The audio clock as last read during this check, or null when the
+     sound engine was not running at the last look. */
+  let previousAudioSeconds = null;
+  let hasCycleBeenTried = false;
+
+  function finishAndListen(diagnosticWord) {
+    recordVoiceDiagnostic(diagnosticWord);
+    voice.isAwaitingSoundCheck = false;
+    /* The stall check starts afresh, and the new session is watched for
+       signs of life. */
+    audioClockStalledSincePerformanceMs = null;
+    hasCycleBeenTriedForStall = false;
+    previousAudioClockReading = null;
+    voice.soundReturnedPerformanceMs = performance.now();
+    startRecognitionSession();
+  }
+
+  function lookAtSoundEngine() {
+    if (!voice.isWanted || !voice.isAwaitingSoundCheck || document.hidden) {
+      voice.isAwaitingSoundCheck = false;
+      return;
+    }
+    if (audioContext === null) {
+      finishAndListen("sound-none");   /* no sound engine yet; nothing to wait for */
+      return;
+    }
+    if (performance.now() - checkStartedPerformanceMs >= VOICE_SOUND_CHECK_MAXIMUM_WAIT_MS) {
+      finishAndListen("sound-check-timeout");
+      return;
+    }
+    if (audioContext.state !== "running") {
+      previousAudioSeconds = null;
+      tryRestoreAudio();
+    } else {
+      const presentAudioSeconds = audioContext.currentTime;
+      if (previousAudioSeconds !== null) {
+        const expectedAdvanceSeconds =
+          VOICE_SOUND_CHECK_INTERVAL_MS / MILLISECONDS_PER_SECOND;
+        const isMoving = (presentAudioSeconds - previousAudioSeconds) >=
+                         expectedAdvanceSeconds * AUDIO_CLOCK_STALL_FRACTION;
+        if (isMoving) {
+          finishAndListen("sound-ok");
+          return;
+        }
+        if (!hasCycleBeenTried) {
+          /* Running, but the clock stands still: the cycle. The
+             state-change handler restarts the engine once it has stopped. */
+          hasCycleBeenTried = true;
+          recordVoiceDiagnostic("cycle");
+          audioContext.suspend().catch(function () { /* the check goes on */ });
+        }
+      }
+      previousAudioSeconds = presentAudioSeconds;
+    }
+    window.setTimeout(lookAtSoundEngine, VOICE_SOUND_CHECK_INTERVAL_MS);
+  }
+  lookAtSoundEngine();
 }
 
 /**
@@ -4434,18 +4540,13 @@ function handleVisibilityChange() {
     if (isScreenWakeLockWanted()) {
       acquireScreenWakeLock();
     }
-    if (voice.isWanted) {
-      /* Whatever took the page away (a phone call, for one) may still
-         have the microphone for some seconds. So the app does not claim
-         to be listening yet: it shows that it is waiting, tries at once,
-         and says "listening" only when a recognition session has held. */
-      voice.isWaitingForMicrophone = true;
-      voice.soundReturnedPerformanceMs = performance.now();
-      showVoiceMessage(VOICE_WAITING_MESSAGE);
-      startRecognitionSession();
-    }
     /* The sound may have been stopped while the page was away. */
     tryRestoreAudio();
+    /* Sound first, then listening. Whatever took the page away (a phone
+       call, for one) may also still have the microphone for some seconds,
+       so the app does not claim to be listening yet: it shows that it is
+       waiting, and says "listening" only when a session has held. */
+    beginSoundThenVoice();
     resumeIfPausedByLeavingPage();
   }
 }
