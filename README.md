@@ -191,23 +191,26 @@ are left out so that no two sounds overlap.
   in view it carries on by itself from where it paused (since Version 66).
   A session you paused yourself stays paused until you resume it. The
   timer cannot run in the background.
-- **A phone call during a session.** A call takes the sound away from the
-  timer, and Safari does not always give it back. The app asks for the
-  sound back by itself. If that fails for more than a couple of seconds,
-  or if it finds its sound engine running but standing still, it shows
-  "Sound was interrupted. Tap anywhere to restore it."; the tap replaces
-  the sound engine with a new one. A signal that fell due while the sound
-  was away is skipped, not played late. **If the sound is gone and no
-  notice appears, tap the screen once, or press Pause and then Resume**:
-  either starts a new sound engine. If even reloading the page does not
-  bring the sound back, the fault is outside the page: close Safari
-  completely and open it again, and check that the earphones are still
-  connected. On the iPhone this was tested on, the sound came back
-  by itself after a call (Version 60). Voice control, if it was on, stays
-  on through a call: while the call has the microphone the app shows
-  "Waiting for the microphone…" and keeps trying, and it listens again
-  afterwards (since Version 63; checked only with a simulated
-  interruption, not with a real call).
+- **A phone call during a session.** A call that takes over the screen
+  pauses the session, like any other departure from the page. When you
+  return, the app does three things by itself, in this order: it resumes
+  the countdown from where it paused; it brings the sound back, restarting
+  its sound engine if that has come back silent; and, if voice control was
+  on, it starts listening again, which takes a few seconds, during which
+  the line beside the microphone button reads "Waiting for the
+  microphone…". A signal that fell due while the sound was away is
+  skipped, not played late.
+
+  If the sound does not come back by itself:
+
+  1. If the notice "Sound was interrupted. Tap anywhere to restore it."
+     is showing, tap the screen.
+  2. If no notice is showing, tap the screen once anyway, or press Pause
+     and then Resume. Either gives the app a new sound engine.
+  3. If even reloading the page does not help, the fault is in Safari and
+     not in the page. Close Safari completely and open it again, and
+     check that the earphones are still connected. This happened once in
+     testing, with a version that has since been corrected.
 - **Earbud presses do nothing.** A press on an earbud, such as the stem of
   an AirPod, does not pause or resume the timer; Safari may show a message
   of its own in response. An attempt to make a press pause and resume the
@@ -234,11 +237,22 @@ ordinary browser tab, with and without wireless earphones. On that phone:
 - Voice control works, with the caveat above that "start" is sometimes missed.
 - The screen has been seen to stay awake for several minutes once the page
   has been tapped.
+- After a phone call that took over the screen (Versions 70 and 71,
+  several trials): the countdown resumed by itself, the sound came back
+  without a tap, and voice control was listening again within a few
+  seconds. With Version 70 the sound failed to come back in one trial of
+  three and returned only when Safari was closed and reopened; the cause
+  was corrected in Version 71, and the failure could not be produced
+  again in several further trials.
 
 Known loose ends from that use:
 
 - On one occasion sound moved from the earphones to the phone's speaker
   mid-use. The cause was not found and it has not recurred.
+- A call that arrives as a banner, without taking over the screen, has
+  not been tried since the changes for phone calls were made.
+- Playing music or a podcast alongside the timer, and pausing with an
+  earbud press, were tried and do not work (see "Things worth knowing").
 - Timing accuracy over a full-length session has not been measured against
   an independent clock on the phone.
 - Whether tones stay at full volume, and on the same output, while the
@@ -259,7 +273,10 @@ things:
 - value entry, limits, and press-and-hold stepping;
 - presets, including switching, saving and reloading;
 - voice commands, using a simulated speech recognizer;
-- behavior when the microphone or the screen wake lock is refused.
+- behavior when the microphone or the screen wake lock is refused;
+- recovery from interruptions, using stand-ins for what a phone call does:
+  a sound engine that is stopped, or that runs with its clock standing
+  still, and a microphone that is busy, fails at once, or hears nothing.
 
 These tests **cannot** judge how anything sounds, and they do not exercise a
 real microphone, a real iPhone, or Safari itself. The scripts are not part of

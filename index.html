@@ -84,8 +84,6 @@
     /* Sizes of the touch targets. Large, for sweaty hands at arm's length. */
     --control-button-height:      5.5rem;
     --stepper-button-size:        2.7rem;
-    /* DIAGNOSTIC (temporary): tallest the voice record may grow. */
-    --voice-diagnostic-maximum-height: 22vh;
     /* The round voice button: its diameter, and the color and thickness
        of the diagonal bar drawn across it while voice control is off. */
     --voice-button-diameter:      3.9rem;
@@ -342,19 +340,6 @@
 
   /* The status takes the rest of the line. min-width: 0 lets long text be
      cut off instead of pushing the line wider than the screen. */
-  /* DIAGNOSTIC (temporary): the record of voice control's doings. */
-  #voice-diagnostic {
-    margin: 0.3rem 1rem 0 1rem;
-    font-size: 0.72rem;
-    line-height: 1.3;
-    color: var(--color-text-muted);
-    overflow-wrap: anywhere;
-    /* A long record scrolls inside its own box and does not push the
-       timer off the screen. */
-    max-height: var(--voice-diagnostic-maximum-height);
-    overflow-y: auto;
-  }
-
   #voice-status {
     flex: 1 1 auto;
     min-width: 0;
@@ -531,9 +516,6 @@
   </button>
   <div id="voice-status" role="status"></div>
 </div>
-<!-- DIAGNOSTIC (temporary): a record of what voice control did since the
-     page last returned to view. Hidden when it has nothing to show. -->
-<div id="voice-diagnostic" hidden></div>
 <!-- Plain-language notice about the timer. Hidden when it has nothing to say. -->
 <div id="timer-notice" class="notice" role="status" hidden></div>
 <!-- Notice that the sound has stopped (for example after a phone call) and
@@ -561,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 71;
+const APP_VERSION_NUMBER = 72;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1589,39 +1571,6 @@ const VOICE_SOUND_CHECK_MAXIMUM_WAIT_MS = 5000;
    seen (Version 70, on an iPhone) to be followed by silence. */
 const VOICE_SOUND_CHECK_STALLED_LOOKS_BEFORE_CYCLE = 2;
 
-/* DIAGNOSTIC (temporary). Voice control is slow to come back after a
-   phone call, for a reason that cannot be seen from outside the phone.
-   While this is true, the app keeps a record of what voice control does
-   after the page returns to view, and shows it under the voice button, so
-   that it can be read off (or photographed) and reported. Each entry is a
-   time in seconds since the return, and a word:
-     back          the page returned to view (the record starts here)
-     away          the page went out of view
-     new           an attempt to listen was begun
-     started       the attempt reported that it had started
-     heard         the session heard something (shown once per session)
-     ended         the session ended
-     error:<name>  the session reported an error
-     hung          an attempt never started and was given up
-     wait          the app began waiting for the microphone
-     listening     the app decided that it was listening again
-     deaf-replace  a session with no sign of life was replaced (8 s check)
-     30s-replace   a session with no events at all was replaced (30 s check)
-     sound:<state> the sound engine changed state
-     clock-stalled the sound engine's clock was found standing still
-     clock-moving  the sound engine's clock was found moving again
-     cycle         the app stopped the sound engine in order to restart it
-     rebuild       a tap replaced the sound engine with a new one
-     sound-ok      the sound engine was seen to work; listening may begin
-     sound-none    there is no sound engine yet; listening may begin
-     sound-check-timeout  the sound engine did not come to work in time;
-                   listening begins regardless
-   To remove the diagnostic: set ENABLED to false, or delete everything
-   marked DIAGNOSTIC. MAXIMUM_ENTRIES bounds the record; the oldest
-   entries are dropped first. */
-const VOICE_DIAGNOSTIC_ENABLED         = true;
-const VOICE_DIAGNOSTIC_MAXIMUM_ENTRIES = 120;
-const VOICE_DIAGNOSTIC_ENTRY_SEPARATOR = " \u00b7 ";
 /* The voice status shows at most this many characters of what was heard,
    taken from the END, so the newest words are always visible in the
    space beside the voice button. */
@@ -2116,7 +2065,6 @@ const elements = {
   totalRemainingLine: document.getElementById("total-remaining-line"),
   voiceBar:           document.getElementById("voice-bar"),
   voiceStatus:        document.getElementById("voice-status"),
-  voiceDiagnostic:    document.getElementById("voice-diagnostic"),
   timerNotice:        document.getElementById("timer-notice"),
   soundNotice:        document.getElementById("sound-notice"),
   startButton:        document.getElementById("start-button"),
@@ -2575,7 +2523,6 @@ function handleAudioContextStateChange(stateChangeEvent) {
     return;   /* A late report from a context that has been discarded. */
   }
   audioStateChangeCount += 1;
-  recordVoiceDiagnostic("sound:" + audioContext.state);
   if (audioContext.state !== "running") {
     /* Stopped: note since when, and ask at once for a restart. */
     if (audioStoppedSincePerformanceMs === null) {
@@ -2647,10 +2594,8 @@ function checkAudioClockForStall() {
     if (isStalled && audioClockStalledSincePerformanceMs === null) {
       audioClockStalledSincePerformanceMs = presentReading.performanceMs;
       isAudioContextSuspect = true;
-      recordVoiceDiagnostic("clock-stalled");
     } else if (!isStalled && audioClockStalledSincePerformanceMs !== null) {
       /* The clock moves again: the stall is over. */
-      recordVoiceDiagnostic("clock-moving");
       audioClockStalledSincePerformanceMs = null;
       hasCycleBeenTriedForStall = false;
       rescheduleCuesFromNow();
@@ -2674,7 +2619,6 @@ function checkAudioClockForStall() {
        the page returns to view, the stall is dealt with BEFORE listening
        begins; see beginSoundThenVoice.) */
     hasCycleBeenTriedForStall = true;
-    recordVoiceDiagnostic("cycle");
     audioContext.suspend().catch(function () { /* the notice will follow */ });
   }
 }
@@ -2691,7 +2635,6 @@ function rebuildAudioContext() {
     return;
   }
   lastAudioRebuildPerformanceMs = nowMs;
-  recordVoiceDiagnostic("rebuild");
 
   /* A listening session must not be alive while the sound engine is
      replaced (see "Sound first, then listening"); it is begun anew below. */
@@ -4377,38 +4320,6 @@ function handleRecognitionEnd() {
     window.setTimeout(startRecognitionSession, VOICE_RESTART_DELAY_MS);
 }
 
-/* DIAGNOSTIC (temporary): the record, and the moment its times count from. */
-const voiceDiagnosticEntries = [];
-let voiceDiagnosticOriginPerformanceMs = null;
-
-/**
- * DIAGNOSTIC (temporary): add one entry to the record and redisplay it.
- * Nothing is recorded before the page has first returned to view.
- */
-function recordVoiceDiagnostic(entryWord) {
-  if (!VOICE_DIAGNOSTIC_ENABLED) {
-    return;
-  }
-  if (entryWord === "back") {
-    voiceDiagnosticEntries.length = 0;
-    voiceDiagnosticOriginPerformanceMs = performance.now();
-  }
-  if (voiceDiagnosticOriginPerformanceMs === null) {
-    return;
-  }
-  const secondsSinceReturn =
-    (performance.now() - voiceDiagnosticOriginPerformanceMs) / MILLISECONDS_PER_SECOND;
-  voiceDiagnosticEntries.push(secondsSinceReturn.toFixed(1) + " " + entryWord);
-  if (voiceDiagnosticEntries.length > VOICE_DIAGNOSTIC_MAXIMUM_ENTRIES) {
-    voiceDiagnosticEntries.shift();
-  }
-  elements.voiceDiagnostic.textContent =
-    voiceDiagnosticEntries.join(VOICE_DIAGNOSTIC_ENTRY_SEPARATOR);
-  elements.voiceDiagnostic.hidden = false;
-  /* Keep the newest entries in sight when the record is long. */
-  elements.voiceDiagnostic.scrollTop = elements.voiceDiagnostic.scrollHeight;
-}
-
 /**
  * Enter (or stay in) the waiting state: drop the recognizer, say so on
  * screen, and try again after the retry interval.
@@ -4418,7 +4329,6 @@ function waitForMicrophone() {
     return;
   }
   voice.isWaitingForMicrophone = true;
-  recordVoiceDiagnostic("wait");
   discardRecognizer();
   showVoiceMessage(VOICE_WAITING_MESSAGE);
   window.clearTimeout(voice.restartTimeoutHandle);
@@ -4435,7 +4345,6 @@ function endWaitingForMicrophone() {
     return;
   }
   voice.isWaitingForMicrophone = false;
-  recordVoiceDiagnostic("listening");
   showVoiceTranscriptOr(VOICE_LISTENING_MESSAGE);
 }
 
@@ -4479,8 +4388,7 @@ function beginSoundThenVoice() {
   let consecutiveStalledLooks = 0;
   let hasCycleBeenTried = false;
 
-  function finishAndListen(diagnosticWord) {
-    recordVoiceDiagnostic(diagnosticWord);
+  function finishAndListen() {
     voice.isAwaitingSoundCheck = false;
     /* The stall check starts afresh, and the new session is watched for
        signs of life. */
@@ -4497,11 +4405,11 @@ function beginSoundThenVoice() {
       return;
     }
     if (audioContext === null) {
-      finishAndListen("sound-none");   /* no sound engine yet; nothing to wait for */
+      finishAndListen();   /* no sound engine yet; nothing to wait for */
       return;
     }
     if (performance.now() - checkStartedPerformanceMs >= VOICE_SOUND_CHECK_MAXIMUM_WAIT_MS) {
-      finishAndListen("sound-check-timeout");
+      finishAndListen();
       return;
     }
     if (audioContext.state !== "running") {
@@ -4519,7 +4427,7 @@ function beginSoundThenVoice() {
         const isMoving = (presentAudioSeconds - previousAudioSeconds) >=
                          expectedAdvanceSeconds * AUDIO_CLOCK_STALL_FRACTION;
         if (isMoving) {
-          finishAndListen("sound-ok");
+          finishAndListen();
           return;
         }
         consecutiveStalledLooks += 1;
@@ -4529,7 +4437,6 @@ function beginSoundThenVoice() {
              The state-change handler restarts the engine once it has
              stopped. */
           hasCycleBeenTried = true;
-          recordVoiceDiagnostic("cycle");
           audioContext.suspend().catch(function () { /* the check goes on */ });
         }
       } else {
@@ -4566,15 +4473,12 @@ function startRecognitionSession() {
       window.setTimeout(function () {
         if (voice.recognizer === recognizer && !hasReportedStart) {
           /* This attempt has hung; go on to the next. */
-          recordVoiceDiagnostic("hung");
           waitForMicrophone();
         }
       }, VOICE_WAITING_START_TIMEOUT_MS);
     }
-    recordVoiceDiagnostic("new");
     recognizer.onstart = function () {
       hasReportedStart = true;
-      recordVoiceDiagnostic("started");
       voice.lastEventPerformanceMs = performance.now();
       if (voice.isWaitingForMicrophone) {
         /* An attempt made while waiting has started. If this same session
@@ -4588,22 +4492,9 @@ function startRecognitionSession() {
         }, VOICE_SHORT_SESSION_THRESHOLD_MS);
       }
     };
-    let hasHeardSomething = false;
-    recognizer.onresult = function (recognitionEvent) {
-      if (!hasHeardSomething) {
-        hasHeardSomething = true;
-        recordVoiceDiagnostic("heard");
-      }
-      handleRecognitionResult(recognitionEvent);
-    };
-    recognizer.onerror = function (errorEvent) {
-      recordVoiceDiagnostic("error:" + errorEvent.error);
-      handleRecognitionError(errorEvent);
-    };
-    recognizer.onend = function () {
-      recordVoiceDiagnostic("ended");
-      handleRecognitionEnd();
-    };
+    recognizer.onresult = handleRecognitionResult;
+    recognizer.onerror = handleRecognitionError;
+    recognizer.onend = handleRecognitionEnd;
 
     voice.recognizer = recognizer;
     voice.handledCommandCountByResultIndex = new Map();
@@ -4637,13 +4528,11 @@ function runVoiceWatchdog() {
     } else if (nowMs - voice.soundReturnedPerformanceMs >= VOICE_DEAFNESS_GRACE_MS) {
       /* No sign of life: replace the session, once. */
       voice.soundReturnedPerformanceMs = null;
-      recordVoiceDiagnostic("deaf-replace");
       startRecognitionSession();
       return;
     }
   }
   if (nowMs - voice.lastEventPerformanceMs > VOICE_WATCHDOG_SILENCE_MS) {
-    recordVoiceDiagnostic("30s-replace");
     startRecognitionSession();
   }
 }
@@ -4686,7 +4575,6 @@ function handleVisibilityChange() {
   if (document.hidden) {
     /* Whatever takes the page out of view may also take its sound. */
     isAudioContextSuspect = true;
-    recordVoiceDiagnostic("away");
     if (timer.state === STATE_RUNNING) {
       pauseSession();
       isPausedByLeavingPage = true;
@@ -4698,9 +4586,6 @@ function handleVisibilityChange() {
   } else {
     /* Back in view: the wake lock was released by Safari, so ask again,
        and bring voice recognition back if the user had it on. */
-    if (voice.isWanted) {
-      recordVoiceDiagnostic("back");
-    }
     if (isScreenWakeLockWanted()) {
       acquireScreenWakeLock();
     }
