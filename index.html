@@ -543,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 63;
+const APP_VERSION_NUMBER = 64;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -1491,14 +1491,19 @@ const VOICE_MAXIMUM_CONSECUTIVE_SHORT_SESSIONS = 5;
    back to listening by itself as soon as a recognition session holds.
      AUDIO_STOPPAGE_MINIMUM  when the page's sound returns after having
          been stopped at least this long, the stoppage is taken to have
-         been a real interruption such as a call, and a fresh recognition
-         session is started even if the old one seems alive, since it may
-         have gone deaf. Shorter stoppages are ignored here, because
-         starting to listen can itself stop the sound for a moment, and
-         that must not restart the listening in a circle. */
+         been a real interruption such as a call, after which the
+         recognition session may have gone deaf without saying so.
+     DEAFNESS_GRACE  the session is NOT replaced at once when the sound
+         returns: starting to listen can itself stop the sound for a
+         while, and replacing the session each time the sound returned
+         would then restart the listening in a circle (Version 63 did
+         this, and voice control stopped working). Instead the session is
+         given this long to show any sign of life (any recognizer event);
+         only if it shows none is it replaced, once. */
 const VOICE_WAITING_RETRY_INTERVAL_MS = 3000;
 const VOICE_WAITING_MESSAGE = "Waiting for the microphone\u2026";
 const VOICE_RESTART_AUDIO_STOPPAGE_MINIMUM_MS = 3000;
+const VOICE_DEAFNESS_GRACE_MS = 8000;
 /* The voice status shows at most this many characters of what was heard,
    taken from the END, so the newest words are always visible in the
    space beside the voice button. */
@@ -2467,9 +2472,11 @@ function handleAudioContextStateChange(stateChangeEvent) {
     rescheduleCuesFromNow();
   }
   if (stoppageDurationMs >= VOICE_RESTART_AUDIO_STOPPAGE_MINIMUM_MS && voice.isWanted) {
-    /* An interruption such as a call has ended. Whatever took the sound
-       took the microphone too, so listen afresh. */
-    startRecognitionSession();
+    /* An interruption such as a call has ended, and it may have left the
+       recognition session deaf. Note the moment; the voice watchdog
+       replaces the session if it shows no sign of life after this. */
+    voice.soundReturnedPerformanceMs = performance.now();
+    retryVoiceIfWaiting();
   }
 }
 
@@ -3750,6 +3757,10 @@ const voice = {
   /* True while voice control is switched on but the microphone is not to
      be had, and new attempts are being made at intervals. */
   isWaitingForMicrophone: false,
+  /* When the page's sound last came back from a long stoppage
+     (performance.now() time base), while it is still to be seen whether
+     the recognition session survived it; null otherwise. */
+  soundReturnedPerformanceMs: null,
   /* For each result slot of the current recognizer, how many command
      words have already been acted on. The recognizer re-reports the same
      words as it refines a transcript; this prevents acting on them twice. */
@@ -3894,6 +3905,7 @@ function renderVoiceToggle() {
 function disableVoiceControl(reasonText) {
   voice.isWanted = false;
   voice.isWaitingForMicrophone = false;
+  voice.soundReturnedPerformanceMs = null;
   window.clearTimeout(voice.restartTimeoutHandle);
   window.clearInterval(voice.watchdogIntervalHandle);
   voice.watchdogIntervalHandle = null;
@@ -4189,6 +4201,17 @@ function runVoiceWatchdog() {
     /* The session begun while waiting has held: listening again. */
     voice.consecutiveShortSessions = 0;
     endWaitingForMicrophone();
+  }
+  if (voice.soundReturnedPerformanceMs !== null) {
+    if (voice.lastEventPerformanceMs > voice.soundReturnedPerformanceMs) {
+      /* A sign of life since the sound came back: the session survived. */
+      voice.soundReturnedPerformanceMs = null;
+    } else if (nowMs - voice.soundReturnedPerformanceMs >= VOICE_DEAFNESS_GRACE_MS) {
+      /* No sign of life: replace the session, once. */
+      voice.soundReturnedPerformanceMs = null;
+      startRecognitionSession();
+      return;
+    }
   }
   if (nowMs - voice.lastEventPerformanceMs > VOICE_WATCHDOG_SILENCE_MS) {
     startRecognitionSession();
