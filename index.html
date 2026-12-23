@@ -543,7 +543,7 @@
 /* Shown at the bottom of the setup view, so that it is possible to tell
    whether Safari has loaded the newest release or an older cached copy.
    This number is raised by one with every published change. */
-const APP_VERSION_NUMBER = 60;
+const APP_VERSION_NUMBER = 61;
 
 /* ---- Unit conversions ------------------------------------------------ */
 const MILLISECONDS_PER_SECOND = 1000;
@@ -3627,6 +3627,7 @@ function renderControls() {
   elements.stopButton.disabled = isIdle;
 
   renderVoiceBar();
+  renderEarbudPlaybackState();
 }
 
 
@@ -4155,6 +4156,116 @@ function handleVisibilityChange() {
 
 
 /* ====================================================================== */
+/* 10b. EARBUD CONTROL (an experiment)                                    */
+/* ====================================================================== */
+
+/* A press on an earbud (the stem of an AirPod, the button of a headset)
+   reaches a web page, if at all, through the browser's Media Session
+   feature, which was made for pages that play a music or video track. The
+   page says what it is "playing" and which media commands it accepts, and
+   the browser passes those commands on.
+
+   EXPERIMENT: it is not known whether Safari passes an earbud press to a
+   page that, like this one, plays only short generated sounds. Should it
+   prove not to, this whole section is to be removed.
+
+   ACTION_NAMES  the media commands the page accepts. A press may arrive
+                 as "play" or as "pause", depending on what the browser
+                 believes is going on, or as "togglemicrophone" when it
+                 believes the microphone is in use. Each is treated the
+                 same way, as one press: pause a running session, resume a
+                 paused one.
+   COOLDOWN      a press that follows another within this time is ignored,
+                 in case one press arrives as two commands.
+   TITLE         what the phone's lock screen and Control Center show as
+                 the thing being played. */
+const EARBUD_PRESS_ACTION_NAMES = ["play", "pause", "togglemicrophone"];
+const EARBUD_PRESS_COOLDOWN_MS  = 700;
+const EARBUD_MEDIA_TITLE        = "Interval Timer";
+
+/* When the last earbud press was obeyed (performance.now() time base). */
+let lastEarbudPressPerformanceMs = -Infinity;
+
+/**
+ * Obey one earbud press: pause a running session, resume a paused one.
+ * Outside a session a press does nothing. The argument names the media
+ * command through which the press arrived; it is shown on screen, for as
+ * long as this is an experiment, so that one can tell what the browser
+ * sent.
+ */
+function handleEarbudPress(actionName) {
+  const nowMs = performance.now();
+  if (nowMs - lastEarbudPressPerformanceMs < EARBUD_PRESS_COOLDOWN_MS) {
+    return;
+  }
+  lastEarbudPressPerformanceMs = nowMs;
+
+  /* A press is no tap on the page, but it is a good moment to ask for the
+     sound back if it has stopped. */
+  tryRestoreAudio();
+
+  let outcomeText = "no session to pause or resume";
+  if (timer.state === STATE_RUNNING) {
+    pauseSession();
+    outcomeText = "paused";
+  } else if (timer.state === STATE_PAUSED) {
+    resumeSession();
+    outcomeText = "resumed";
+  }
+  setVoiceStatus("Earbud press (" + actionName + "): " + outcomeText,
+                 VOICE_STATUS_KIND_MESSAGE, true);
+}
+
+/**
+ * Tell the browser which media commands the page accepts. Called once at
+ * start-up. Does nothing in a browser without the Media Session feature.
+ */
+function setUpEarbudControl() {
+  if (!navigator.mediaSession) {
+    return;
+  }
+  for (const actionName of EARBUD_PRESS_ACTION_NAMES) {
+    try {
+      navigator.mediaSession.setActionHandler(actionName, function () {
+        handleEarbudPress(actionName);
+      });
+    } catch (unsupportedActionError) {
+      /* This browser does not know this command; the others still count. */
+    }
+  }
+  try {
+    if (window.MediaMetadata) {
+      navigator.mediaSession.metadata = new window.MediaMetadata({ title: EARBUD_MEDIA_TITLE });
+    }
+  } catch (metadataError) {
+    /* The title is a nicety; do without it. */
+  }
+}
+
+/**
+ * Tell the browser whether the page counts as playing, paused, or neither,
+ * so that it sends the fitting command at the next press. Called whenever
+ * the session starts, pauses, resumes or ends.
+ */
+function renderEarbudPlaybackState() {
+  if (!navigator.mediaSession) {
+    return;
+  }
+  let playbackState = "none";
+  if (timer.state === STATE_RUNNING) {
+    playbackState = "playing";
+  } else if (timer.state === STATE_PAUSED) {
+    playbackState = "paused";
+  }
+  try {
+    navigator.mediaSession.playbackState = playbackState;
+  } catch (playbackStateError) {
+    /* Not settable in this browser; presses may still arrive. */
+  }
+}
+
+
+/* ====================================================================== */
 /* 11. START-UP: build the setup view and wire the controls               */
 /* ====================================================================== */
 
@@ -4226,6 +4337,7 @@ elements.voiceToggleButton.addEventListener("click", function () {
 });
 
 document.addEventListener("visibilitychange", handleVisibilityChange);
+setUpEarbudControl();
 
 /* Bring the sound back after an interruption: at every deliberate act of
    the user, and on a timer. */

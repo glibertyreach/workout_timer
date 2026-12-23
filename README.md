@@ -199,6 +199,11 @@ are left out so that no two sounds overlap.
   notice appears, press Pause and then Resume**: Resume always starts a
   new sound engine. All of this has been checked only with simulated
   interruptions, not with a real call.
+- **Pausing with an earbud press (experimental).** Since Version 61 the
+  app tells Safari that a press on an earbud, such as the stem of an
+  AirPod, should pause a running session and resume a paused one. Whether
+  Safari passes the press on to a page like this one is not yet known.
+  When a press does arrive, a line above the buttons says so.
 - **Music or a podcast alongside the timer.** Not possible, as far as is
   known. When the timer makes its first sound, the iPhone stops whatever
   another app is playing. An attempt to have Safari play the timer's
